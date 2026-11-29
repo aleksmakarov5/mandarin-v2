@@ -48,8 +48,11 @@ class DocumentDownloadController extends Controller
             ->where('mime_type', 'like', 'image/%')
             ->exists();
 
-        $isPhotoSet = (bool) $document->type?->is_photo
-            && $hasPhotos;
+        /*
+         * Любой документ с готовыми фотографиями — галерея,
+         * независимо от категории и назначенного типа.
+         */
+        $isPhotoSet = $hasPhotos;
 
         if ($isPhotoSet) {
             $file = DocumentFile::query()
@@ -67,31 +70,51 @@ class DocumentDownloadController extends Controller
                 && $file !== null;
 
             if (!$current) {
+                $retry = (bool) ($validated['retry'] ?? false);
+
                 if (
                     $document->archive_status === 'failed'
-                    && !($validated['retry'] ?? false)
+                    && !$retry
                 ) {
                     return response()->json([
                         'message' =>
-                            'Не удалось собрать архив. Нажмите скачивание повторно.',
-                    ], 422);
+                            'Не удалось собрать архив. '
+                            . 'Нажмите скачивание повторно.',
+                    ], 422)->header(
+                            'Cache-Control',
+                            'private, no-store'
+                        );
                 }
 
                 /*
-                 * Уникальная задача не позволяет поставить
-                 * несколько одинаковых сборок одновременно.
+                 * Повторный запуск разрешён через ShouldBeUnique
+                 * в задаче BuildPhotoZip.
                  *
-                 * pending повторно отправляем для восстановления
-                 * после возможного сбоя постановки в очередь.
+                 * Это также позволяет восстановить документ,
+                 * если он остался в состоянии building после
+                 * остановки worker.
                  */
-                if ($document->archive_status !== 'building') {
-                    BuildPhotoZip::dispatch($document->id)
-                        ->onQueue('documents');
+                if (
+                    $retry
+                    || $document->archive_status !== 'building'
+                ) {
+                    $document->forceFill([
+                        'archive_status' => 'pending',
+                        'archive_error' => null,
+                    ])->save();
                 }
 
+                BuildPhotoZip::dispatch($document->id)
+                    ->onQueue('document-archives');
+
                 return response()->json([
-                    'data' => ['status' => 'processing'],
-                ], 202)->header('Cache-Control', 'private, no-store');
+                    'data' => [
+                        'status' => 'processing',
+                    ],
+                ], 202)->header(
+                        'Cache-Control',
+                        'private, no-store'
+                    );
             }
         } else {
             $files = $originals

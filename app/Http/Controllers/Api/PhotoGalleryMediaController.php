@@ -53,9 +53,6 @@ class PhotoGalleryMediaController extends Controller
             ->where('application_id', $applicationId)
             ->where('is_archived', false)
             ->where('lifecycle_status', '!=', 'deleted')
-            ->whereHas('type', function ($query): void {
-                $query->where('is_photo', true);
-            })
             ->findOrFail($documentId);
 
         /*

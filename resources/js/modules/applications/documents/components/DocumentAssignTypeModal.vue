@@ -79,9 +79,7 @@ const error = ref('');
 let alive = true;
 let previousFocus = null;
 
-const availableTypes = computed(() => {
-    return props.types.filter(type => !type.is_photo && !type.is_archive);
-});
+const availableTypes = computed(() => props.types);
 
 const availableCategories = computed(() => {
     return documentCategories.filter(item => {

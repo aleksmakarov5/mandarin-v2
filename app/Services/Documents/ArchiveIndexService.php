@@ -46,9 +46,10 @@ class ArchiveIndexService
             'archive_index_error' => null,
         ]);
 
-        $temporaryPath = $this->copyToTemporaryFile($archive);
+        $temporaryPath = null;
 
         try {
+            $temporaryPath = $this->copyToTemporaryFile($archive);
             $blocks = $this->listArchive($temporaryPath);
 
             $entries = $this->parseBlocks(
@@ -81,7 +82,9 @@ class ArchiveIndexService
 
             throw $error;
         } finally {
-            @unlink($temporaryPath);
+            if ($temporaryPath !== null) {
+                @unlink($temporaryPath);
+            }
         }
     }
 
@@ -402,6 +405,7 @@ class ArchiveIndexService
 
             $entries[] = [
                 'archive_file_id' => $archiveFileId,
+                'source_path' => $sourcePath,
                 'entry_path' => $displayPath,
                 'entry_path_hash' => $pathHash,
                 'entry_name' => basename($displayPath),

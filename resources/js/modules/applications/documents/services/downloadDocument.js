@@ -1,24 +1,51 @@
 import axios from 'axios';
 
+function abortError() {
+    return new DOMException('Отменено', 'AbortError');
+}
+
 function pause(milliseconds, signal) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
-            reject(new DOMException('Отменено', 'AbortError'));
+            reject(abortError());
             return;
         }
 
+        let timer = null;
+
         const onAbort = () => {
-            window.clearTimeout(timer);
-            reject(new DOMException('Отменено', 'AbortError'));
+            if (timer !== null) {
+                window.clearTimeout(timer);
+            }
+
+            signal?.removeEventListener('abort', onAbort);
+            reject(abortError());
         };
 
-        const timer = window.setTimeout(() => {
+        timer = window.setTimeout(() => {
             signal?.removeEventListener('abort', onAbort);
             resolve();
         }, milliseconds);
 
-        signal?.addEventListener('abort', onAbort, { once: true });
+        signal?.addEventListener('abort', onAbort, {
+            once: true,
+        });
     });
+}
+
+function responseMessage(error) {
+    const validationErrors = error.response?.data?.errors;
+
+    const validationMessage = validationErrors
+        ? Object.values(validationErrors)
+            .flat()
+            .find(message => typeof message === 'string')
+        : null;
+
+    return validationMessage
+        || error.response?.data?.message
+        || error.message
+        || 'Не удалось скачать документ.';
 }
 
 export async function downloadDocument({
@@ -27,61 +54,114 @@ export async function downloadDocument({
     signal,
     onPreparing,
 }) {
+    if (!applicationId || !documentId) {
+        throw new Error('Не определён документ для скачивания.');
+    }
+
     /*
-     * Первый запрос разрешает повтор после прошлой ошибки.
-     * Последующие только ожидают результат.
+     * Максимальное ожидание в браузере:
+     * 10 минут при интервале 3 секунды.
      */
-    let firstRequest = true;
+    const maxAttempts = 200;
 
-    for (let attempt = 0; attempt < 600; attempt += 1) {
-        const response = await axios.post(
-            `/api/applications/${applicationId}`
-            + `/documents/${documentId}/download`,
-            { retry: firstRequest },
-            {
-                signal,
-                headers: { Accept: 'application/json' },
+    /*
+     * Первый запрос может восстановить failed/building.
+     * Последующие запросы только проверяют состояние.
+     */
+    let allowRetry = true;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (signal?.aborted) {
+            throw abortError();
+        }
+
+        let response;
+
+        try {
+            response = await axios.post(
+                `/api/applications/${applicationId}`
+                + `/documents/${documentId}/download`,
+                {
+                    retry: allowRetry,
+                },
+                {
+                    signal,
+                    headers: {
+                        Accept: 'application/json',
+                    },
+                }
+            );
+        } catch (error) {
+            if (
+                signal?.aborted
+                || error.code === 'ERR_CANCELED'
+                || error.name === 'AbortError'
+            ) {
+                throw abortError();
             }
-        );
 
-        firstRequest = false;
+            throw new Error(responseMessage(error));
+        }
 
-        const data = response.data?.data;
+        allowRetry = false;
 
-        if (data?.status === 'ready') {
+        const payload = response.data;
+        const data = payload?.data;
+
+        if (data?.status === 'ready' && data.url) {
             const url = new URL(
                 data.url,
                 window.location.origin
             );
 
             if (url.origin !== window.location.origin) {
-                throw new Error('Недопустимый адрес скачивания.');
+                throw new Error(
+                    'Сервер вернул недопустимый адрес скачивания.'
+                );
             }
 
-            const link = document.createElement('a');
+            const link = window.document.createElement('a');
 
             link.href = url.href;
             link.referrerPolicy = 'no-referrer';
             link.hidden = true;
+            link.rel = 'noopener';
 
-            document.body.appendChild(link);
+            window.document.body.appendChild(link);
             link.click();
             link.remove();
 
             return;
         }
 
-        if (data?.status !== 'processing') {
-            throw new Error('Некорректный ответ скачивания.');
+        /*
+         * Поддерживаем все промежуточные состояния,
+         * которые может вернуть сервер.
+         */
+        if (
+            data?.status === 'processing'
+            || data?.status === 'pending'
+            || data?.status === 'building'
+            || response.status === 202
+        ) {
+            onPreparing?.({
+                attempt: attempt + 1,
+                maxAttempts,
+                status: data?.status || 'processing',
+            });
+
+            await pause(3000, signal);
+            continue;
         }
 
-        onPreparing?.();
-
-        await pause(3000, signal);
+        throw new Error(
+            payload?.message
+            || 'Сервер вернул неизвестное состояние скачивания.'
+        );
     }
 
     throw new Error(
-        'Сборка занимает больше времени. '
-        + 'Попробуйте скачать архив позднее.'
+        'Архив ещё формируется. '
+        + 'Откройте документ позже и повторите скачивание.'
     );
 }

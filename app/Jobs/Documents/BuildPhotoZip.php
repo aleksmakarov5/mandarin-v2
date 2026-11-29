@@ -63,11 +63,6 @@ class BuildPhotoZip implements ShouldQueue, ShouldBeUnique
             $document = Document::query()
                 ->where('is_archived', false)
                 ->where('lifecycle_status', '!=', 'deleted')
-                ->whereHas(
-                    'type',
-                    fn($query) =>
-                        $query->where('is_photo', true)
-                )
                 ->lockForUpdate()
                 ->find($this->documentId);
 

@@ -10,6 +10,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Throwable;
+use App\Jobs\Documents\ImportArchiveContents;
 
 class IndexArchive implements ShouldQueue
 {
@@ -38,6 +39,10 @@ class IndexArchive implements ShouldQueue
             ->findOrFail($this->archiveFileId);
 
         $service->index($archive);
+
+        ImportArchiveContents::dispatch(
+            $this->archiveFileId
+        )->onQueue('document-archives');
     }
 
     public function failed(?Throwable $error): void

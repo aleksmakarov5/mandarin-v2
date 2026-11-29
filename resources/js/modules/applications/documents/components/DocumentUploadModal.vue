@@ -143,15 +143,54 @@
                             </div>
                         </div>
 
-                        <div v-if="allAccepted" class="upload-success" role="status">
-                            Все исходники получены и собраны.
-                            Обработка содержимого и публикация документов
-                            подключаются следующим этапом.
-                        </div>
+                        <section v-if="serverStatus" class="server-processing-status" :class="{
+                            'server-processing-success':
+                                serverStatus.final && !serverStatus.has_errors,
+                            'server-processing-warning':
+                                serverStatus.has_errors
+                                || serverStatus.status === 'monitoring_error'
+                        }" aria-live="polite" aria-atomic="true">
+                            <strong>{{ serverHeading }}</strong>
+
+                            <progress v-if="monitoring && !serverStatus.final"
+                                aria-label="Выполняется серверная обработка"></progress>
+
+                            <p>{{ serverStatus.message }}</p>
+
+                            <div class="server-status-details">
+                                <span v-if="serverStatus.total_count !== undefined">
+                                    Опубликовано:
+                                    {{ serverStatus.published_count ?? 0 }}
+                                    / {{ serverStatus.total_count }}
+                                </span>
+
+                                <span v-if="serverStatus.archive_count">
+                                    Архивов обработано:
+                                    {{ serverStatus.archive_ready_count ?? 0 }}
+                                    / {{ serverStatus.archive_count }}
+                                </span>
+
+                                <span v-if="
+                                    serverStatus.upload_failed_count
+                                    || serverStatus.archive_failed_count
+                                ">
+                                    Ошибок:
+                                    {{
+                                        (serverStatus.upload_failed_count || 0)
+                                        + (serverStatus.archive_failed_count || 0)
+                                    }}
+                                </span>
+                            </div>
+
+                            <button v-if="serverStatus.status === 'monitoring_error'" type="button"
+                                class="secondary-button server-retry" @click="monitorServerProcessing(batch.id)">
+                                Проверить обработку
+                            </button>
+                        </section>
 
                         <p v-else class="upload-note">
                             100% передачи не означает готовность документа.
-                            После передачи сервер собирает исходный файл.
+                            После передачи проверим результат серверной обработки.
                         </p>
                     </template>
 
@@ -161,7 +200,8 @@
                 </div>
 
                 <footer class="upload-footer">
-                    <button v-if="prepared && !running" type="button" class="secondary-button" @click="changeFiles">
+                    <button v-if="prepared && !running && !awaitingServer" type="button" class="secondary-button"
+                        @click="changeFiles">
                         {{ allAccepted ? 'Новая загрузка' : 'Изменить файлы' }}
                     </button>
                     <button type="button" class="secondary-button" @click="close">
@@ -172,7 +212,7 @@
                         Остановить
                     </button>
 
-                    <button v-else-if="!allAccepted" type="button" class="primary-button" :disabled="filesProcessing
+                    <button v-else-if="!allAccepted && !awaitingServer" type="button" class="primary-button" :disabled="filesProcessing
                         || (!prepared
                             && (
                                 !selectedFiles.length
@@ -195,13 +235,7 @@
                     <span class="upload-dock-title">
                         <i class="bi bi-cloud-upload" aria-hidden="true"></i>
 
-                        {{
-                            allAccepted
-                                ? 'Исходники приняты'
-                                : running
-                                    ? 'Загрузка файлов'
-                                    : 'Загрузка приостановлена'
-                        }}
+                        {{ dockHeading }}
                     </span>
 
                     <i class="bi bi-chevron-up" aria-hidden="true"></i>
@@ -222,6 +256,10 @@
 
                         <span>{{ percent }}%</span>
                     </div>
+                    <div v-if="serverStatus" class="upload-dock-server-status" aria-live="polite">
+                        {{ serverStatus.message }}
+                    </div>
+
                 </template>
 
                 <div v-if="localError || error || failedCount" class="upload-dock-error">
@@ -247,10 +285,18 @@ import {
     watch,
 } from 'vue';
 
+import {
+    getDocumentBatchStatus,
+} from '../services/uploadDocumentFile';
+
 import { useDocumentUpload } from '../composables/useDocumentUpload';
 import { optimizeUploadPhoto }
     from '../services/optimizeUploadPhoto';
-const emit = defineEmits(['sources-uploaded']);
+
+const emit = defineEmits([
+    'sources-uploaded',
+    'processing-finished',
+]);
 
 const opened = ref(false);
 const minimized = ref(false);
@@ -264,6 +310,55 @@ const localError = ref('');
 const filesProcessing = ref(false);
 const filesProcessedCount = ref(0);
 const filesProcessingTotal = ref(0);
+
+const serverStatus = ref(null);
+const monitoring = ref(false);
+
+let monitorController = null;
+let disposed = false;
+
+/*
+ * Пока сервер не подтвердил итог, не заменяем текущий
+ * пакет новым. При ошибке связи разрешаем повторить опрос.
+ */
+const awaitingServer = computed(() => {
+    return serverStatus.value !== null
+        && serverStatus.value.final !== true;
+});
+
+const serverHeading = computed(() => {
+    const status = serverStatus.value;
+
+    if (!status) return '';
+
+    if (status.status === 'monitoring_error') {
+        return 'Не удалось проверить обработку';
+    }
+
+    if (status.final === true) {
+        return status.has_errors
+            ? 'Обработка завершена с ошибками'
+            : 'Обработка завершена';
+    }
+
+    return 'Обработка на сервере';
+});
+
+const dockHeading = computed(() => {
+    if (filesProcessing.value) {
+        return 'Подготовка фотографий';
+    }
+
+    if (serverStatus.value) {
+        return serverHeading.value;
+    }
+
+    if (running.value) return 'Загрузка файлов';
+    if (allAccepted.value) return 'Исходники приняты';
+    if (!prepared.value) return 'Выбор файлов';
+
+    return 'Загрузка приостановлена';
+});
 
 let fileSelectionRevision = 0;
 const hasValidUploadType = computed(() => {
@@ -306,6 +401,185 @@ const selectedType = computed(() => {
             === String(context.documentTypeId);
     }) || null;
 });
+
+function wait(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new DOMException('Отменено', 'AbortError'));
+            return;
+        }
+
+        const timer = window.setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, milliseconds);
+
+        function onAbort() {
+            window.clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            reject(new DOMException('Отменено', 'AbortError'));
+        }
+
+        signal?.addEventListener('abort', onAbort, {
+            once: true,
+        });
+    });
+}
+
+function stopMonitoring() {
+    monitorController?.abort();
+    monitorController = null;
+    monitoring.value = false;
+}
+
+async function monitorServerProcessing(batchId) {
+    stopMonitoring();
+
+    const applicationId = Number(context.applicationId);
+    const currentBatchId = Number(batchId);
+
+    if (
+        !Number.isSafeInteger(applicationId)
+        || applicationId <= 0
+        || !Number.isSafeInteger(currentBatchId)
+        || currentBatchId <= 0
+    ) {
+        localError.value = 'Не определён пакет обработки.';
+        return;
+    }
+
+    const controller = new AbortController();
+
+    monitorController = controller;
+    monitoring.value = true;
+
+    serverStatus.value = {
+        status: 'processing',
+        phase: 'publishing',
+        message: 'Файлы переданы. Проверяем обработку на сервере.',
+        final: false,
+        has_errors: false,
+    };
+
+    let consecutiveErrors = 0;
+
+    const isCurrent = () => {
+        return !disposed
+            && !controller.signal.aborted
+            && monitorController === controller;
+    };
+
+    try {
+        while (isCurrent()) {
+            let status;
+
+            try {
+                status = await getDocumentBatchStatus({
+                    applicationId,
+                    batchId: currentBatchId,
+                    signal: controller.signal,
+                });
+
+                if (!isCurrent()) return;
+
+                if (
+                    !status
+                    || Number(status.batch_id) !== currentBatchId
+                    || typeof status.final !== 'boolean'
+                    || typeof status.has_errors !== 'boolean'
+                ) {
+                    throw new Error(
+                        'Сервер вернул некорректное состояние пакета.'
+                    );
+                }
+
+                consecutiveErrors = 0;
+            } catch (requestError) {
+                if (!isCurrent()) return;
+
+                consecutiveErrors += 1;
+
+                const httpStatus = requestError.response?.status;
+
+                /*
+                 * Кратковременный обрыв связи не прекращает
+                 * мониторинг сразу. Ошибки доступа не повторяем.
+                 */
+                const canRetry = (
+                    !httpStatus
+                    || httpStatus === 429
+                    || httpStatus >= 500
+                ) && consecutiveErrors <= 3;
+
+                if (canRetry) {
+                    serverStatus.value = {
+                        ...serverStatus.value,
+                        status: 'processing',
+                        final: false,
+                        message:
+                            'Связь с сервером прервана. '
+                            + 'Повторяем проверку…',
+                    };
+
+                    await wait(
+                        3000 * consecutiveErrors,
+                        controller.signal
+                    );
+
+                    continue;
+                }
+
+                serverStatus.value = {
+                    ...serverStatus.value,
+                    status: 'monitoring_error',
+                    final: false,
+                    message: requestError.response?.data?.message
+                        || 'Не удалось получить состояние обработки. '
+                        + 'Серверная задача не отменена. '
+                        + 'Нажмите «Проверить обработку».',
+                };
+
+                return;
+            }
+
+            serverStatus.value = status;
+
+            if (status.final === true) {
+                emit('processing-finished', {
+                    applicationId,
+                    batchId: currentBatchId,
+                    status: status.status,
+                    hasErrors: status.has_errors,
+                });
+
+                return;
+            }
+
+            await wait(
+                status.phase === 'archive_import'
+                    ? 2500
+                    : 1500,
+                controller.signal
+            );
+        }
+    } catch (monitorError) {
+        if (!isCurrent()) return;
+
+        serverStatus.value = {
+            ...serverStatus.value,
+            status: 'monitoring_error',
+            final: false,
+            message:
+                'Проверка состояния прервана. '
+                + 'Нажмите «Проверить обработку».',
+        };
+    } finally {
+        if (monitorController === controller) {
+            monitorController = null;
+            monitoring.value = false;
+        }
+    }
+}
 
 const isPhotoUpload = computed(() => {
     if (selectedType.value) {
@@ -363,14 +637,23 @@ const photoExtensions = [
     'tiff',
 ];
 
-const archiveExtensions = ['zip', 'rar', '7z'];
+const archiveExtensions = ['zip', 'rar', '7z', 'tar'];
 
 const fileAccept = computed(() => {
     if (!isPhotoUpload.value) return '';
 
+    /*
+     * В существующую галерею — только фотографии.
+     * Новый документ фотокатегории — изображения,
+     * один PDF либо один архив.
+     */
     const extensions = context.documentId
         ? photoExtensions
-        : [...photoExtensions, ...archiveExtensions];
+        : [
+            ...photoExtensions,
+            ...archiveExtensions,
+            'pdf',
+        ];
 
     return extensions
         .map(extension => `.${extension}`)
@@ -399,12 +682,15 @@ const placementNote = computed(() => {
     if (isPhotoUpload.value) {
         return context.documentId
             ? 'Добавление фотографий в выбранный комплект.'
-            : 'Выберите несколько фотографий или один готовый архив.';
+            : 'Выберите несколько изображений, один PDF или один архив. '
+            + 'PDF сохранится обычным документом, архив откроется как каталог.';
     }
 
     return 'Один файл — один документ. Название можно изменить.';
 });
 function clearSelection() {
+    stopMonitoring();
+    serverStatus.value = null;
     fileSelectionRevision += 1;
 
     filesProcessing.value = false;
@@ -422,7 +708,13 @@ function clearSelection() {
 }
 
 async function changeFiles() {
-    if (running.value) return;
+    if (
+        running.value
+        || filesProcessing.value
+        || awaitingServer.value
+    ) {
+        return;
+    }
 
     /*
      * При ошибке регистрации batch может быть ещё null.
@@ -473,35 +765,47 @@ async function selectFiles(event) {
                 ?.toLowerCase() || '';
         };
 
+        const standaloneExtensions = [
+            ...archiveExtensions,
+            'pdf',
+        ];
+
         const allowed = context.documentId
             ? photoExtensions
-            : [...photoExtensions, ...archiveExtensions];
-        const invalid = files.filter(file => {
+            : [
+                ...photoExtensions,
+                ...standaloneExtensions,
+            ];
+
+        const invalid = files.find(file => {
             return !allowed.includes(extensionOf(file));
         });
 
-        if (invalid.length) {
+        if (invalid) {
             reject(
                 (
                     context.documentId
-                        ? 'В существующий комплект можно добавить только изображения. '
-                        : 'Выберите изображения или один архив. '
+                        ? 'В существующую галерею добавляются только изображения. '
+                        : 'Выберите изображения, один PDF или один архив. '
                 )
-                + `Не подходит: ${invalid[0].name}`
+                + `Не подходит: ${invalid.name}`
             );
 
             return;
         }
 
-        const hasArchive = files.some(file => {
-            return archiveExtensions.includes(extensionOf(file));
+        const hasStandaloneFile = files.some(file => {
+            return standaloneExtensions.includes(
+                extensionOf(file)
+            );
         });
 
-        if (hasArchive && files.length !== 1) {
+        if (hasStandaloneFile && files.length !== 1) {
             reject(
-                'Архив загружается отдельно. '
-                + 'Выберите один архив либо несколько фотографий.'
+                'PDF и архив загружаются по одному, '
+                + 'отдельно от фотографий.'
             );
+
             return;
         }
     }
@@ -544,11 +848,16 @@ async function open(parameters) {
     /*
      * Не переключаем контекст во время активной отправки.
      */
-    if (running.value) {
+    if (
+        running.value
+        || filesProcessing.value
+        || awaitingServer.value
+    ) {
         opened.value = true;
         minimized.value = false;
+
         await nextTick();
-        dialog.value?.focus();
+        dialog.value?.focus({ preventScroll: true });
 
         return;
     }
@@ -611,7 +920,13 @@ async function open(parameters) {
 }
 
 async function startUpload() {
-    if (running.value || filesProcessing.value) return;
+    if (
+        running.value
+        || filesProcessing.value
+        || awaitingServer.value
+    ) {
+        return;
+    }
 
     localError.value = '';
 
@@ -642,29 +957,49 @@ async function startUpload() {
             });
         }
 
+        const selectionRevision = fileSelectionRevision;
+        const applicationId = Number(context.applicationId);
+
         await start();
 
         if (
-            allAccepted.value
-            && batch.value?.id
-            && notifiedBatchId !== batch.value.id
+            disposed
+            || selectionRevision !== fileSelectionRevision
+            || !allAccepted.value
+            || !batch.value?.id
         ) {
-            notifiedBatchId = batch.value.id;
+            return;
+        }
+
+        const batchId = Number(batch.value.id);
+
+        if (notifiedBatchId !== batchId) {
+            notifiedBatchId = batchId;
 
             emit('sources-uploaded', {
-                batchId: batch.value.id,
-
-                applicationId: batch.value.application_id
-                    ?? context.applicationId,
+                batchId,
+                applicationId,
             });
         }
+
+        /*
+         * Передача закончилась, но сервер ещё может
+         * публиковать документы и импортировать архивы.
+         */
+        void monitorServerProcessing(batchId);
     } catch (uploadError) {
+        if (disposed) return;
+
         localError.value = uploadError.message
             || 'Не удалось начать загрузку.';
     }
 }
 
 function close() {
+    if (awaitingServer.value) {
+        void minimize();
+        return;
+    }
     if (
         running.value
         && !window.confirm(
@@ -759,12 +1094,16 @@ function trapFocus(event) {
 }
 
 onBeforeUnmount(() => {
+    disposed = true;
+    fileSelectionRevision += 1;
+
+    stopMonitoring();
+
     if (
         opened.value
         && previousFocus instanceof HTMLElement
         && previousFocus.isConnected
     ) {
-        fileSelectionRevision += 1;
         previousFocus.focus();
     }
 });
@@ -1327,5 +1666,59 @@ input:focus-visible {
 /* Загрузчик всегда выше просмотрщика и галереи. */
 .upload-overlay {
     z-index: 12200;
+}
+
+.server-processing-status {
+    margin-top: 12px;
+    padding: 11px 12px;
+    border: 1px solid #bae6fd;
+    border-radius: 7px;
+    background: #f0f9ff;
+    color: #075985;
+    font-size: 12px;
+}
+
+.server-processing-status>progress {
+    margin-top: 9px;
+}
+
+.server-processing-status>p {
+    margin: 7px 0 0;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.server-processing-success {
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+    color: #166534;
+}
+
+.server-processing-warning {
+    border-color: #fed7aa;
+    background: #fff7ed;
+    color: #9a3412;
+}
+
+.server-status-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin-top: 7px;
+    font-size: 10px;
+}
+
+.server-retry {
+    margin-top: 10px;
+    padding: 6px 9px;
+    border-radius: 5px;
+    font-size: 11px;
+}
+
+.upload-dock-server-status {
+    margin-top: 6px;
+    color: #0369a1;
+    font-size: 10px;
+    line-height: 1.4;
 }
 </style>

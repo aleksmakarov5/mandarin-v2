@@ -319,10 +319,7 @@ class PhotoGalleryController extends Controller
             ->whereKey($documentId)
             ->where('application_id', $applicationId)
             ->where('is_archived', false)
-            ->where('lifecycle_status', '!=', 'deleted')
-            ->whereHas('type', function (Builder $query): void {
-                $query->where('is_photo', true);
-            });
+            ->where('lifecycle_status', '!=', 'deleted');
     }
 
     private function photosQuery(int $documentId): Builder

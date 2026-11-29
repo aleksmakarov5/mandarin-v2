@@ -528,6 +528,25 @@ Route::middleware('auth:sanctum')->group(function () {
         ->whereNumber('applicationId')
         ->whereNumber('documentId')
         ->whereNumber('archiveFileId');
+    Route::patch(
+        'applications/{applicationId}/documents/{documentId}/category',
+        [
+            \App\Http\Controllers\Api\DocumentCategoryController::class,
+            'update',
+        ]
+    )
+        ->whereNumber('applicationId')
+        ->whereNumber('documentId');
+
+    Route::get(
+        'applications/{id}/document-upload-batches/{batchId}/status',
+        [
+            \App\Http\Controllers\Api\DocumentUploadBatchController::class,
+            'status',
+        ]
+    )
+        ->whereNumber('id')
+        ->whereNumber('batchId');
     // Эндпоинт опций справочника работ для сметы
 
 });

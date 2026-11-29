@@ -9,13 +9,10 @@ const DOCUMENT_UPLOAD_WINDOW_KEY = Symbol(
 );
 
 export function provideDocumentUploadWindow() {
-    /*
-     * Ссылка на единственный загрузчик карточки дела.
-     * Сами файлы и очередь остаются внутри загрузчика.
-     */
     const uploadModalRef = shallowRef(null);
 
     const lastUploadedBatch = shallowRef(null);
+    const lastProcessingFinished = shallowRef(null);
 
     function notifySourcesUploaded(payload) {
         lastUploadedBatch.value = {
@@ -24,10 +21,23 @@ export function provideDocumentUploadWindow() {
         };
     }
 
+    function notifyProcessingFinished(payload) {
+        lastProcessingFinished.value = {
+            applicationId: Number(payload.applicationId),
+            batchId: Number(payload.batchId),
+            status: payload.status,
+            hasErrors: payload.hasErrors === true,
+        };
+    }
+
     const uploadWindow = {
         uploadModalRef,
+
         lastUploadedBatch,
+        lastProcessingFinished,
+
         notifySourcesUploaded,
+        notifyProcessingFinished,
     };
 
     provide(

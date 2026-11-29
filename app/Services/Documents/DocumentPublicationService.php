@@ -820,13 +820,36 @@ class DocumentPublicationService
             );
         }
 
-        if (
-            $type?->is_photo
-            && !str_starts_with($mime, 'image/')
-        ) {
-            throw new RuntimeException(
-                'В комплект фотографий принимаются изображения.'
+        if ($type?->is_photo) {
+            $isImage = in_array($mime, [
+                'image/jpeg',
+                'image/png',
+                'image/webp',
+                'image/heic',
+                'image/heif',
+                'image/avif',
+                'image/tiff',
+            ], true);
+
+            $isPdf = $extension === 'pdf'
+                && $mime === 'application/pdf';
+
+            $isArchive = in_array(
+                $extension,
+                ['zip', 'rar', '7z', 'tar'],
+                true
             );
+
+            /*
+             * Соответствие расширения и MIME уже проверено выше
+             * через $mimeByExtension.
+             */
+            if (!$isImage && !$isPdf && !$isArchive) {
+                throw new RuntimeException(
+                    'Для этого типа принимаются изображения, '
+                    . 'PDF или архив ZIP/RAR/7Z/TAR.'
+                );
+            }
         }
     }
 }

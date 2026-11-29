@@ -117,8 +117,10 @@ class DocumentController extends Controller
                 'allFiles as source_files_count' => function ($files) {
                     $files
                         ->where('is_current', true)
+                        ->where('processing_status', 'ready')
                         ->whereIn('file_role', [
                             'original',
+                            'archive',
                             'generated_docx',
                             'generated_pdf',
                         ]);
@@ -127,6 +129,7 @@ class DocumentController extends Controller
                 'allFiles as photos_count' => function ($files) {
                     $files
                         ->where('is_current', true)
+                        ->where('processing_status', 'ready')
                         ->where('file_role', 'original')
                         ->where('mime_type', 'like', 'image/%');
                 },
@@ -165,6 +168,7 @@ class DocumentController extends Controller
             ->where('processing_status', 'ready')
             ->whereIn('file_role', [
                 'original',
+                'archive',
                 'generated_docx',
                 'generated_pdf',
             ])
@@ -181,6 +185,30 @@ class DocumentController extends Controller
                 'file_size',
             ])
             ->keyBy('document_id');
+        $paginator->getCollection()->loadSum([
+            'allFiles as attached_bytes' => function ($query): void {
+                $query
+                    ->where('is_current', true)
+                    ->where('processing_status', 'ready')
+                    ->whereIn('file_role', [
+                        'original',
+                        'generated_docx',
+                        'archive',
+                        'generated_pdf',
+                    ]);
+            },
+        ], 'file_size');
+
+        $paginator->getCollection()->loadSum([
+            'allFiles as photo_bytes' => function ($query): void {
+                $query
+                    ->where('is_current', true)
+                    ->where('processing_status', 'ready')
+                    ->where('file_role', 'original')
+                    ->where('mime_type', 'like', 'image/%');
+            },
+        ], 'file_size');
+
 
         $items = $paginator->getCollection()->map(
             function (Document $document) use ($primaryFiles): array {
@@ -192,13 +220,20 @@ class DocumentController extends Controller
 
                 $isArchive = in_array(
                     $extension,
-                    ['zip', 'rar', '7z'],
+                    ['zip', 'rar', '7z', 'tar'],
                     true
                 );
 
-                $presentation = $isArchive
-                    ? 'archive'
-                    : ($document->type?->is_photo ? 'gallery' : 'file');
+                $hasPhotos = (int) $document->photos_count > 0;
+
+                /*
+                 * Галерея имеет приоритет над исходным архивом.
+                 * Назначение фототипа не обязательно:
+                 * импортированный архив может быть без типа.
+                 */
+                $presentation = $hasPhotos
+                    ? 'gallery'
+                    : ($isArchive ? 'archive' : 'file');
 
                 return [
                     'presentation' => $presentation,
@@ -231,7 +266,11 @@ class DocumentController extends Controller
                             'is_photo' => (bool) $document->type->is_photo,
                         ]
                         : null,
-
+                    'size_bytes' => (int) (
+                        (int) $document->photos_count > 0
+                        ? ($document->photo_bytes ?? 0)
+                        : ($document->attached_bytes ?? 0)
+                    ),
                     'files_count' => (int) $document->source_files_count,
                     'photos_count' => (int) $document->photos_count,
                     'processing_count' => (int) $document->processing_count,
@@ -294,12 +333,7 @@ class DocumentController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($documentId);
 
-            if ($document->document_type_id !== null) {
-                abort(
-                    409,
-                    'Тип уже назначен. Обновите список документов.'
-                );
-            }
+
 
             $type = DocumentType::query()
                 ->where('is_active', true)
@@ -311,15 +345,71 @@ class DocumentController extends Controller
              * обработки и сборки ZIP — подключим через загрузчик.
              */
             if ($type->is_photo || $type->is_archive) {
-                throw ValidationException::withMessages([
-                    'document_type_id' =>
-                        'Фотоальбом создаётся через загрузку фотографий '
-                        . 'в разделе «Архивы фото».',
-                ]);
+                /*
+                 * Уже созданную галерею можно классифицировать
+                 * без повторной загрузки и преобразования.
+                 */
+                $hasGalleryPhotos = $document->allFiles()
+                    ->where('is_current', true)
+                    ->where('file_role', 'original')
+                    ->where('processing_status', 'ready')
+                    ->where('mime_type', 'like', 'image/%')
+                    ->exists();
+
+                if (!$hasGalleryPhotos) {
+                    /*
+                     * Если это не галерея, сохраняем прежнее правило:
+                     * один готовый PDF или один исходный архив.
+                     *
+                     * Производные файлы и миниатюры не учитываем.
+                     */
+                    $files = $document->allFiles()
+                        ->where('is_current', true)
+                        ->where('file_role', 'original')
+                        ->get();
+
+                    $file = $files->count() === 1
+                        ? $files->first()
+                        : null;
+
+                    $extension = strtolower(
+                        (string) $file?->extension
+                    );
+
+                    $isPdf = $file !== null
+                        && $extension === 'pdf'
+                        && $file->mime_type === 'application/pdf';
+
+                    $isArchive = $file !== null
+                        && in_array(
+                            $extension,
+                            ['zip', 'rar', '7z', 'tar'],
+                            true
+                        );
+
+                    if (
+                        $file === null
+                        || $file->processing_status !== 'ready'
+                        || (!$isPdf && !$isArchive)
+                    ) {
+                        throw ValidationException::withMessages([
+                            'document_type_id' =>
+                                'Выберите галерею, один готовый PDF '
+                                . 'или один архив.',
+                        ]);
+                    }
+                }
             }
 
             $document->document_type_id = $type->id;
+            $date = $document->document_date
+                ?? now();
 
+            $document->document_date = $date;
+
+            $document->title = $type->name
+                . ' · '
+                . $date->format('d.m.Y');
             /*
              * Назначение типа не расширяет видимость файла.
              * Не меняем visibility_scope автоматически.

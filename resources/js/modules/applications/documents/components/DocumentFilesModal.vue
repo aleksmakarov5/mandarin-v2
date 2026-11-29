@@ -143,9 +143,7 @@ function isArchiveFile(file) {
     ].includes(extension);
 }
 const isPhotoGallery = computed(() => {
-    return props.document.is_photo === true
-        || props.document.type?.is_photo === true
-        || props.document.document_type?.is_photo === true;
+    return props.document.presentation === 'gallery';
 });
 
 const emit = defineEmits([

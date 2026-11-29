@@ -165,42 +165,58 @@ class DocumentUploadBatchService
 
                 if ($type->is_photo) {
                     $this->validatePhotoExtensions($files);
-                }
-                if ($type->is_photo) {
-                    $archiveExtensions = ['zip', 'rar', '7z'];
 
-                    $archiveFiles = array_filter(
-                        $files,
-                        function (array $file) use ($archiveExtensions): bool {
-                            $extension = strtolower(
-                                pathinfo(
-                                    $file['original_name'],
-                                    PATHINFO_EXTENSION
-                                )
-                            );
+                    $standaloneExtensions = [
+                        'pdf',
+                        'zip',
+                        'rar',
+                        '7z',
+                        'tar',
+                    ];
 
-                            return in_array(
+                    $hasStandaloneFile = false;
+
+                    foreach ($files as $file) {
+                        $extension = strtolower(
+                            pathinfo(
+                                $file['original_name'],
+                                PATHINFO_EXTENSION
+                            )
+                        );
+
+                        if (
+                            in_array(
                                 $extension,
-                                $archiveExtensions,
+                                $standaloneExtensions,
                                 true
-                            );
+                            )
+                        ) {
+                            $hasStandaloneFile = true;
+                            break;
                         }
-                    );
+                    }
 
-                    if (count($archiveFiles) > 0 && count($files) !== 1) {
+                    if ($hasStandaloneFile && count($files) !== 1) {
                         throw ValidationException::withMessages([
                             'files' =>
-                                'Готовый архив загружается отдельно. '
-                                . 'Выберите один архив либо несколько фотографий.',
+                                'PDF и готовый архив загружаются отдельно. '
+                                . 'Выберите один такой файл '
+                                . 'либо несколько изображений.',
                         ]);
                     }
 
-                    if (count($archiveFiles) > 0 && !empty($data['document_id'])) {
+                    /*
+                     * «Загрузить ещё» пополняет существующую галерею.
+                     * PDF и готовый архив создают отдельный документ.
+                     */
+                    if (
+                        $hasStandaloneFile
+                        && !empty($data['document_id'])
+                    ) {
                         throw ValidationException::withMessages([
                             'document_id' =>
-                                'Готовый архив нужно загрузить отдельным документом. '
-                                . 'Импорт его фотографий в существующий комплект '
-                                . 'будет отдельным действием.',
+                                'PDF или архив нужно загрузить новым документом. '
+                                . 'В существующую галерею добавляются изображения.',
                         ]);
                     }
                 }
@@ -374,13 +390,27 @@ class DocumentUploadBatchService
 
     private function validatePhotoExtensions(array $files): void
     {
-        $allowed = config(
-            'documents.photos.upload_extensions',
-            []
-        );
+        $allowed = [
+            'jpg',
+            'jpeg',
+            'png',
+            'webp',
+            'heic',
+            'heif',
+            'avif',
+            'tif',
+            'tiff',
+
+            'pdf',
+
+            'zip',
+            'rar',
+            '7z',
+            'tar',
+        ];
 
         foreach ($files as $file) {
-            $extension = mb_strtolower(
+            $extension = strtolower(
                 pathinfo(
                     $file['original_name'],
                     PATHINFO_EXTENSION
@@ -390,8 +420,8 @@ class DocumentUploadBatchService
             if (!in_array($extension, $allowed, true)) {
                 throw ValidationException::withMessages([
                     'files' =>
-                        'В комплект фотографий можно добавить '
-                        . 'изображения или архив с фотографиями.',
+                        'Выберите изображения, один PDF '
+                        . 'или один архив ZIP/RAR/7Z/TAR.',
                 ]);
             }
         }

@@ -1,6 +1,6 @@
 <template>
     <DocumentUploadModal v-if="applicationId" :key="`document-upload-${applicationId}`" ref="uploadModalRef"
-        @sources-uploaded="notifySourcesUploaded" />
+        @sources-uploaded="notifySourcesUploaded" @processing-finished="notifyProcessingFinished" />
 </template>
 
 <script setup>
@@ -19,5 +19,6 @@ defineProps({
 const {
     uploadModalRef,
     notifySourcesUploaded,
+    notifyProcessingFinished,
 } = useDocumentUploadWindow();
 </script>

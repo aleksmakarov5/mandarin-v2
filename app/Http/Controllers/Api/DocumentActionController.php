@@ -259,6 +259,12 @@ class DocumentActionController extends Controller
                             'created_at',
                             'updated_at',
                             'deleted_at',
+
+                            /*
+                             * Копирование пользователем — новая логическая запись,
+                             * а не повторная публикация элемента архива.
+                             */
+                            'archive_import_key',
                         ]);
 
                         $copy->document_id = $target->id;
@@ -272,6 +278,7 @@ class DocumentActionController extends Controller
                                 'created_at',
                                 'updated_at',
                                 'deleted_at',
+                                'archive_import_key',
                             ]);
 
                             $childCopy->document_id = $target->id;
@@ -493,8 +500,33 @@ class DocumentActionController extends Controller
             ->where('application_id', $applicationId)
             ->where('is_archived', false)
             ->where('lifecycle_status', '!=', 'deleted')
-            ->whereHas('type', function (Builder $query): void {
-                $query->where('is_photo', true);
+            ->where(function (Builder $query): void {
+                /*
+                 * Обычные фотокомплекты, в том числе пустые.
+                 */
+                $query->whereHas(
+                    'type',
+                    function (Builder $typeQuery): void {
+                        $typeQuery->where('is_photo', true);
+                    }
+                );
+
+                /*
+                 * Галереи, полученные из архивов
+                 * в любой категории или без типа.
+                 *
+                 * Удалённые фото учитываем только для определения
+                 * назначения комплекта, не для показа фотографий.
+                 */
+                $query->orWhereHas(
+                    'allFiles',
+                    function (Builder $files): void {
+                        $files
+                            ->withTrashed()
+                            ->where('file_role', 'original')
+                            ->where('mime_type', 'like', 'image/%');
+                    }
+                );
             });
     }
 

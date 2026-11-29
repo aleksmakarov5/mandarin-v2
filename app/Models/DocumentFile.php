@@ -40,6 +40,12 @@ class DocumentFile extends Model
         'archive_index_status',
         'archive_indexed_at',
         'archive_index_error',
+        'source_archive_file_id',
+        'source_archive_entry_id',
+        'archive_import_key',
+        'archive_import_status',
+        'archive_imported_at',
+        'archive_import_error',
     ];
 
     protected $casts = [
@@ -49,6 +55,7 @@ class DocumentFile extends Model
         'is_current' => 'boolean',
         'is_inline' => 'boolean',
         'archive_indexed_at' => 'datetime',
+        'archive_imported_at' => 'datetime',
     ];
 
     // protected $appends = [

@@ -283,6 +283,25 @@ export async function completeDocumentUpload({
     return response.data.data;
 }
 
+export async function getDocumentBatchStatus({
+    applicationId,
+    batchId,
+    signal,
+}) {
+    const response = await axios.get(
+        `/api/applications/${applicationId}`
+        + `/document-upload-batches/${batchId}/status`,
+        {
+            signal,
+            headers: {
+                Accept: 'application/json',
+            },
+        }
+    );
+
+    return response.data?.data;
+}
+
 /**
  * Получает текущее состояние файла.
  * Используется для опроса после завершения передачи.

@@ -10,6 +10,7 @@ use App\Services\Documents\DocumentUploadBatchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\DB;
 
 class DocumentUploadBatchController extends Controller
 {
@@ -120,5 +121,269 @@ class DocumentUploadBatchController extends Controller
                 )->values(),
             ],
         ];
+    }
+    public function status(
+        Request $request,
+        int $applicationId,
+        int $batchId
+    ): JsonResponse {
+        $application = Application::findOrFail($applicationId);
+
+        Gate::authorize('view', $application);
+        Gate::authorize('manageDocuments', $application);
+
+        $batch = DocumentUploadBatch::query()
+            ->where('application_id', $applicationId)
+            ->where('created_by_user_id', $request->user()->id)
+            ->findOrFail($batchId);
+
+        $items = DB::table('document_upload_items')
+            ->where('batch_id', $batch->id)
+            ->get([
+                'id',
+                'status',
+                'document_file_id',
+                'error',
+            ]);
+
+        $registeredCount = $items->count();
+        $expectedCount = (int) $batch->total_count;
+
+        /*
+         * Если количество элементов в БД отличается от заявленного
+         * количества, пакет ещё нельзя считать завершённым.
+         */
+        $registrationIncomplete = $expectedCount <= 0
+            || $registeredCount !== $expectedCount;
+
+        $fileIds = $items
+            ->pluck('document_file_id')
+            ->filter(fn($id) => $id !== null)
+            ->map(fn($id) => (int) $id)
+            ->values();
+
+        $files = $fileIds->isEmpty()
+            ? collect()
+            : DB::table('document_files')
+                ->whereIn('id', $fileIds)
+                ->whereNull('deleted_at')
+                ->get([
+                    'id',
+                    'file_role',
+                    'extension',
+                    'archive_index_status',
+                    'archive_import_status',
+                    'archive_import_error',
+                ])
+                ->keyBy('id');
+
+        $published = $items
+            ->filter(function ($item) {
+                return $item->document_file_id !== null
+                    && $item->status === 'completed';
+            })
+            ->count();
+
+        $uploadFailed = $items
+            ->where('status', 'failed')
+            ->count();
+
+        $itemErrors = $items
+            ->filter(function ($item) {
+                return $item->error !== null
+                    && trim((string) $item->error) !== '';
+            })
+            ->count();
+
+        $uploadFinished = !$registrationIncomplete
+            && $items->isNotEmpty()
+            && $items->every(function ($item) {
+                return in_array($item->status, [
+                    'completed',
+                    'failed',
+                ], true);
+            });
+
+        /*
+         * Учитываем только опубликованные архивы.
+         * Роль archive также поддерживается для уже существующих записей.
+         */
+        $archiveFiles = $files->filter(function ($file) {
+            return in_array(
+                $file->file_role,
+                ['original', 'archive'],
+                true
+            ) && in_array(
+                strtolower((string) $file->extension),
+                ['zip', 'rar', '7z', 'tar'],
+                true
+            );
+        });
+
+        $archiveProcessing = 0;
+        $archiveFailed = 0;
+        $archiveReady = 0;
+
+        foreach ($archiveFiles as $file) {
+            $indexStatus = strtolower(
+                trim((string) $file->archive_index_status)
+            );
+
+            $importStatus = strtolower(
+                trim((string) $file->archive_import_status)
+            );
+
+            $importError = trim(
+                (string) $file->archive_import_error
+            );
+
+            /*
+             * Ошибка может быть записана одновременно со статусом
+             * completed, если часть элементов архива обработалась,
+             * а часть завершилась ошибкой.
+             */
+            if (
+                $indexStatus === 'failed'
+                || $importStatus === 'failed'
+                || $importError !== ''
+            ) {
+                $archiveFailed++;
+
+                continue;
+            }
+
+            if (
+                $indexStatus === 'ready'
+                && in_array($importStatus, [
+                    'completed',
+                    'no_images',
+                ], true)
+            ) {
+                $archiveReady++;
+
+                continue;
+            }
+
+            /*
+             * pending, queued, processing, assembling,
+             * пустые значения и неизвестные состояния
+             * считаем незавершённой обработкой.
+             */
+            $archiveProcessing++;
+        }
+
+        /*
+         * Если все элементы пакета завершили передачу,
+         * но какой-либо completed-элемент не имеет опубликованного
+         * document_file_id, пакет остаётся в обработке.
+         */
+        $publicationProcessing = (
+            $registrationIncomplete
+            || !$uploadFinished
+            || ($published + $uploadFailed) < $expectedCount
+        );
+
+        $isProcessing = $publicationProcessing
+            || $archiveProcessing > 0;
+
+        $hasErrors = $uploadFailed > 0
+            || $itemErrors > 0
+            || $archiveFailed > 0;
+
+        if ($isProcessing) {
+            if ($registrationIncomplete) {
+                $phase = 'registration';
+                $message =
+                    'Сервер регистрирует состав пакета загрузки.';
+            } elseif ($archiveProcessing > 0) {
+                $phase = 'archive_import';
+                $message =
+                    'Обрабатываем архивы и готовим документы галереи.';
+            } elseif ($published < $expectedCount) {
+                $phase = 'publishing';
+                $message =
+                    'Сервер сохраняет загруженные документы.';
+            } else {
+                $phase = 'processing';
+                $message =
+                    'Сервер обрабатывает данные.';
+            }
+
+            $status = 'processing';
+        } elseif ($hasErrors) {
+            $phase = 'completed_with_errors';
+            $status = 'completed_with_errors';
+            $message =
+                'Обработка завершена, но некоторые элементы '
+                . 'обработать не удалось.';
+        } else {
+            $phase = 'completed';
+            $status = 'completed';
+            $message =
+                'Обработка завершена. Данные обновлены.';
+        }
+
+        /*
+         * Процент не является процентом байтов.
+         * До завершения обработки не показываем 100%.
+         */
+        if (!$isProcessing) {
+            $percent = 100;
+        } elseif ($expectedCount > 0) {
+            $completedItems = min(
+                $expectedCount,
+                $published + $uploadFailed
+            );
+
+            $publicationPercent = (
+                $completedItems / $expectedCount
+            ) * 80;
+
+            $archivePercent = $archiveFiles->isEmpty()
+                ? 0
+                : (
+                    $archiveReady / $archiveFiles->count()
+                ) * 20;
+
+            $percent = min(
+                99,
+                (int) round(
+                    $publicationPercent + $archivePercent
+                )
+            );
+        } else {
+            $percent = 0;
+        }
+
+        return response()
+            ->json([
+                'data' => [
+                    'batch_id' => (int) $batch->id,
+
+                    'status' => $status,
+                    'phase' => $phase,
+                    'message' => $message,
+                    'percent' => $percent,
+
+                    'total_count' => $expectedCount,
+                    'registered_count' => $registeredCount,
+                    'published_count' => $published,
+                    'upload_failed_count' => $uploadFailed,
+                    'item_error_count' => $itemErrors,
+
+                    'archive_count' => $archiveFiles->count(),
+                    'archive_ready_count' => $archiveReady,
+                    'archive_processing_count' =>
+                        $archiveProcessing,
+                    'archive_failed_count' => $archiveFailed,
+
+                    'final' => !$isProcessing,
+                    'has_errors' => $hasErrors,
+                ],
+            ])
+            ->header(
+                'Cache-Control',
+                'private, no-store'
+            );
     }
 }

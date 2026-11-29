@@ -40,106 +40,23 @@
         </div>
 
         <template v-else>
-            <div class="documents-grid">
-                <section v-for="section in sections" :key="section.code" class="document-section" :class="{
-                    'document-section-unassigned':
-                        section.code === 'unassigned',
-                }">
-                    <header class="section-header" :class="`section-${section.color}`">
-                        <div class="section-title-wrap">
-                            <span class="section-icon">
-                                <i :class="`bi ${section.icon}`"></i>
-                            </span>
-
-                            <div>
-                                <strong>{{ section.title }}</strong>
-
-                                <small>
-                                    {{ documentCountLabel(section.code) }}
-                                </small>
-                            </div>
-                        </div>
-
-                        <div class="section-actions">
-                            <button v-if="
-                                section.code !== 'unassigned'
-                                && permissions.manage
-                            " type="button" class="doc-button primary" :disabled="loading || !applicationId"
-                                title="Выбрать тип документа и загрузить файлы" @click="openSectionUpload(section)">
-                                <i class="bi bi-upload me-1"></i>
-                                Загрузить
-                            </button>
-
-                            <button v-if="
-                                section.code !== 'unassigned'
-                                && permissions.manage
-                            " type="button" class="doc-button" disabled
-                                title="Генератор шаблонов подключим следующим этапом">
-                                <i class="bi bi-file-earmark-word me-1"></i>
-                                Создать
-                            </button>
-                        </div>
-                    </header>
-
-                    <div class="section-body">
-                        <div v-if="itemsFor(section.code).length" class="document-tiles-grid">
-                            <DocumentTile v-for="item in itemsFor(section.code)" :key="item.id" :item="item"
-                                :manage="permissions.manage === true && !documentActionBusy"
-                                @assign-type="assigning = $event" @open="openDocumentViewer" @rename="renameDocument"
-                                @delete="deleteDocument" :downloading="downloadingIds.has(Number(item.id))"
-                                @download="downloadFromTile" />
-                        </div>
-
-                        <div v-if="
-                            !loading
-                            && !itemsFor(section.code).length
-                        " class="section-empty">
-                            {{ section.code === 'unassigned'
-                                ? 'Нераспределённых документов нет.'
-                                : 'В этой категории пока нет документов.' }}
-                        </div>
-
-                        <footer v-if="
-                            metaFor(section.code).last_page > 1
-                        " class="pagination-bar">
-                            <button type="button" class="doc-button" :disabled="metaFor(section.code).current_page <= 1
-                                " @click="
-                                    loadSection(
-                                        section.code,
-                                        metaFor(section.code).current_page - 1
-                                    )
-                                    ">
-                                Назад
-                            </button>
-
-                            <span>
-                                {{ metaFor(section.code).current_page }}
-                                /
-                                {{ metaFor(section.code).last_page }}
-                            </span>
-
-                            <button type="button" class="doc-button" :disabled="metaFor(section.code).current_page
-                                >= metaFor(section.code).last_page
-                                " @click="
-                                    loadSection(
-                                        section.code,
-                                        metaFor(section.code).current_page + 1
-                                    )
-                                    ">
-                                Далее
-                            </button>
-                        </footer>
-                    </div>
-                </section>
+            <div v-if="categoryActionError" class="documents-error category-action-error" role="alert">
+                {{ categoryActionError }}
             </div>
+
+            <DocumentCategoryBoard :key="`category-board-${applicationId}`" ref="categoryBoard" :sections="sections"
+                :items-by-category="itemsByCategory" :meta-by-category="metaByCategory" :counts="counts"
+                :manage="permissions.manage === true" :loading="loading"
+                :busy="categoryActionBusy || documentActionBusy" @open="openDocumentViewer" @upload="openSectionUpload"
+                @change-category="assigning = $event" @download="downloadFromTile"
+                @delete-selected="deleteSelectedDocuments" @move-category="moveDocumentCategory"
+                @page="({ code, page }) => loadSection(code, page)" @rename="renameDocument" />
         </template>
 
         <DocumentAssignTypeModal v-if="assigning && applicationId" :key="`${applicationId}-${assigning.id}`"
             :application-id="applicationId" :document="assigning" :types="types" @close="assigning = null"
             @saved="onAssigned" />
-        <DocumentFilesModal v-if="openedDocument && applicationId"
-            :key="`document-files-${applicationId}-${openedDocument.id}`" :application-id="applicationId"
-            :document="openedDocument" @close="openedDocument = null" />
+
     </div>
 </template>
 
@@ -153,7 +70,8 @@ import {
 import { downloadDocument }
     from './services/downloadDocument';
 import axios from 'axios';
-
+import DocumentCategoryBoard
+    from './components/DocumentCategoryBoard.vue';
 import { documentRequestKey }
     from './services/documentRequestKey';
 
@@ -173,16 +91,145 @@ import DocumentFilesModal
 import { useDocumentUploadWindow }
     from './composables/useDocumentUploadWindow';
 
-const {
-    uploadModalRef,
-    lastUploadedBatch,
-} = useDocumentUploadWindow();
+
+
 const props = defineProps({
     applicationId: {
         type: [Number, String],
         required: true,
     },
 });
+
+const categoryBoard = ref(null);
+const categoryActionBusy = ref(false);
+const categoryActionError = ref('');
+
+const deleteRequestKeys = new Map();
+
+async function moveDocumentCategory({ item, category }) {
+    if (
+        categoryActionBusy.value
+        || !permissions.value.manage
+    ) {
+        return;
+    }
+
+    const id = Number(applicationId.value);
+
+    categoryActionBusy.value = true;
+    categoryActionError.value = '';
+
+    try {
+        await axios.patch(
+            `/api/applications/${id}/documents/${item.id}/category`,
+            {
+                category,
+                expected_type_id: item.type?.id
+                    ?? item.document_type_id
+                    ?? null,
+            }
+        );
+
+        if (Number(applicationId.value) !== id) return;
+
+        categoryBoard.value?.clearSelection();
+        await loadAll();
+    } catch (err) {
+        if (Number(applicationId.value) !== id) return;
+
+        categoryActionError.value = err.response?.data?.message
+            || 'Не удалось переместить документ.';
+    } finally {
+        categoryActionBusy.value = false;
+    }
+}
+
+async function deleteSelectedDocuments(items) {
+    if (
+        categoryActionBusy.value
+        || !permissions.value.manage
+        || !items.length
+    ) {
+        return;
+    }
+
+    const question = items.length === 1
+        ? `Удалить «${items[0].title}» вместе с файлами?`
+        : `Удалить выбранные документы (${items.length}) вместе с файлами?`;
+
+    if (!window.confirm(question)) return;
+
+    const id = Number(applicationId.value);
+    const errors = [];
+
+    categoryActionBusy.value = true;
+    categoryActionError.value = '';
+
+    try {
+        /*
+         * Используем существующее защищённое удаление.
+         * Операции независимые: если один документ занят
+         * загрузкой, остальные могут быть удалены.
+         */
+        for (const item of items) {
+            if (Number(applicationId.value) !== id) break;
+
+            const key = `${id}:${item.id}`;
+
+            try {
+                if (!deleteRequestKeys.has(key)) {
+                    deleteRequestKeys.set(key, documentRequestKey());
+                }
+
+                await axios.delete(
+                    `/api/applications/${id}/documents/${item.id}`,
+                    {
+                        data: {
+                            request_key: deleteRequestKeys.get(key),
+                        },
+                    }
+                );
+
+                deleteRequestKeys.delete(key);
+
+                /*
+                 * Если постоянный просмотрщик открыт,
+                 * закрываем удалённый документ.
+                 */
+                if (
+                    Number(viewedDocument.value?.id) === Number(item.id)
+                    && Number(applicationId.value) === id
+                ) {
+                    closeDocumentViewer();
+                }
+            } catch (err) {
+                const status = err.response?.status;
+
+                // При явном отказе последующая попытка — новая операция.
+                if (status >= 400 && status < 500) {
+                    deleteRequestKeys.delete(key);
+                }
+
+                errors.push(
+                    `${item.title}: ${err.response?.data?.message
+                    || 'не удалось удалить'
+                    }`
+                );
+            }
+        }
+
+        if (Number(applicationId.value) !== id) return;
+
+        categoryBoard.value?.clearSelection();
+        await loadAll();
+
+        if (errors.length) {
+            categoryActionError.value = errors.join('\n');
+        }
+    } finally {
+        categoryActionBusy.value = false;
+    }
+}
 
 const { open: openDocumentViewer, document: viewedDocument,
 
@@ -362,6 +409,11 @@ const {
 
 const assigning = ref(null);
 
+const {
+    uploadModalRef,
+    lastProcessingFinished,
+} = useDocumentUploadWindow();
+
 const sections = [
     {
         code: 'unassigned',
@@ -395,6 +447,21 @@ function uploadTypesFor(categoryCode) {
             && type.allows_upload === true;
     });
 }
+
+watch(
+    lastProcessingFinished,
+    async payload => {
+        if (
+            !payload
+            || Number(payload.applicationId)
+            !== Number(applicationId.value)
+        ) {
+            return;
+        }
+
+        await loadAll();
+    }
+);
 
 function selectedUploadType(categoryCode) {
     const selectedId = selectedTypeIds[categoryCode];
@@ -459,17 +526,7 @@ function metaFor(code) {
     };
 }
 
-watch(lastUploadedBatch, batch => {
-    if (
-        !batch
-        || Number(batch.applicationId)
-        !== Number(applicationId.value)
-    ) {
-        return;
-    }
 
-    loadAll();
-});
 
 function documentCountLabel(code) {
     const count = Number(counts.value[code] || 0);
@@ -928,5 +985,9 @@ defineExpose({
         gap: 5px;
         padding: 5px;
     }
+}
+
+.category-action-error {
+    white-space: pre-wrap;
 }
 </style>
