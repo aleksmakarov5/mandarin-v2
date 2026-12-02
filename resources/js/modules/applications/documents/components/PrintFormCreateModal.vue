@@ -28,6 +28,22 @@
                             <input v-model="documentDate" type="date" :disabled="busy" required />
                         </label>
 
+                        <label v-if="category !== 'closing'">
+                            Форма *
+
+                            <select v-model="selectedFormCode" :disabled="busy || optionsLoading || !documents.length"
+                                required>
+                                <option value="" disabled>
+                                    Выберите форму
+                                </option>
+
+                                <option v-for="item in documents" :key="item.code" :value="item.code"
+                                    :class="{ 'selected-document': item.code === selectedFormCode }">
+                                    {{ item.title }}
+                                </option>
+                            </select>
+                        </label>
+
                         <label class="check-row">
                             <input v-model="withLogo" type="checkbox" :disabled="busy
                                 || optionsLoading
@@ -117,6 +133,10 @@
                                 !optionsReady
                                 || optionsLoading
                                 || !documents.length
+                                || (
+                                    category !== 'closing'
+                                    && !selectedFormCode
+                                )
                             )
                         )
                         " @click="start">
@@ -176,6 +196,7 @@ const dialog = ref(null);
 const documentDate = ref(today());
 const withLogo = ref(false);
 const withFacsimile = ref(false);
+const selectedFormCode = ref('');
 
 const documents = ref([]);
 const logoAvailable = ref(false);
@@ -188,7 +209,11 @@ const status = ref('');
 const busy = ref(false);
 const error = ref('');
 
-const storageKey = `print-form-request:${props.applicationId}`;
+const storageKey =
+    `print-form-request:${props.applicationId}:${props.category}`;
+
+const legacyStorageKey =
+    `print-form-request:${props.applicationId}`;
 
 let disposed = false;
 let optionsController = null;
@@ -233,17 +258,25 @@ function remember() {
 function forget() {
     try {
         sessionStorage.removeItem(storageKey);
+
+        if (props.category === 'closing') {
+            sessionStorage.removeItem(legacyStorageKey);
+        }
     } catch {
-        // Ничего не записываем в другие хранилища.
+        // При недоступном sessionStorage окно продолжает работать.
     }
 }
 
 function restore() {
     try {
-        const saved = JSON.parse(
-            sessionStorage.getItem(storageKey) || 'null'
-        );
+        const storedValue = sessionStorage.getItem(storageKey)
+            || (
+                props.category === 'closing'
+                    ? sessionStorage.getItem(legacyStorageKey)
+                    : null
+            );
 
+        const saved = JSON.parse(storedValue || 'null');
         const request = saved?.request;
 
         if (
@@ -257,9 +290,31 @@ function restore() {
             return false;
         }
 
+        const savedCategory = request.category || 'closing';
+
+        if (savedCategory !== props.category) {
+            return false;
+        }
+
+        const savedFormCode = request.form_code ?? null;
+
+        if (
+            props.category !== 'closing'
+            && (
+                typeof savedFormCode !== 'string'
+                || savedFormCode === ''
+            )
+        ) {
+            return false;
+        }
+
+        selectedFormCode.value = savedFormCode || '';
+
         snapshot.value = {
             request_key: request.request_key,
             document_date: request.document_date,
+            category: savedCategory,
+            form_code: savedFormCode,
             with_logo: request.with_logo,
             with_facsimile: request.with_facsimile,
         };
@@ -310,6 +365,18 @@ async function loadOptions() {
         }
 
         documents.value = data.documents;
+        if (props.category === 'closing') {
+            selectedFormCode.value = '';
+        } else {
+            const availableCodes = new Set(
+                documents.value.map(item => item.code)
+            );
+
+            if (!availableCodes.has(selectedFormCode.value)) {
+                selectedFormCode.value =
+                    documents.value[0]?.code || '';
+            }
+        }
         logoAvailable.value = data.logo_available === true;
 
         if (!logoAvailable.value) {
@@ -386,11 +453,32 @@ async function start() {
     if (busy.value || disposed) return;
 
     if (!snapshot.value) {
-        if (!optionsReady.value || !documents.value.length) return;
+        if (
+            !optionsReady.value
+            || !documents.value.length
+            || (
+                props.category !== 'closing'
+                && !selectedFormCode.value
+            )
+        ) {
+            return;
+        }
+
+        if (
+            props.category !== 'closing'
+            && !selectedFormCode.value
+        ) {
+            error.value = 'Выберите печатную форму.';
+            return;
+        }
 
         snapshot.value = {
             request_key: documentRequestKey(),
             document_date: documentDate.value,
+            category: props.category,
+            form_code: props.category === 'closing'
+                ? null
+                : selectedFormCode.value,
             with_logo: withLogo.value,
             with_facsimile: withFacsimile.value,
         };
@@ -477,7 +565,11 @@ function close() {
 function trapFocus(event) {
     const elements = Array.from(
         dialog.value?.querySelectorAll(
-            'button:not(:disabled), input:not(:disabled)'
+            [
+                'button:not(:disabled)',
+                'input:not(:disabled)',
+                'select:not(:disabled)',
+            ].join(', ')
         ) || []
     );
 
@@ -726,5 +818,25 @@ input:focus-visible {
     footer button {
         min-height: 42px;
     }
+}
+
+select {
+    min-height: 38px;
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    background: #ffffff;
+    color: #334155;
+    font: inherit;
+}
+
+select:disabled {
+    background: #f8fafc;
+    color: #94a3b8;
+}
+
+.selected-document {
+    color: #0369a1;
+    font-weight: 700;
 }
 </style>

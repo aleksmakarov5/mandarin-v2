@@ -6,17 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Jobs\Documents\GeneratePrintFormSet;
 use App\Models\Application;
 use App\Models\PrintFormGeneration;
-use App\Services\PrintForms\InvoiceFormContextBuilder;
-use App\Services\PrintForms\InvoiceSourceBuilder;
+use App\Services\PrintForms\PrintFormCapabilityService;
+use App\Services\PrintForms\PrintFormContextService;
+use App\Services\PrintForms\PrintFormDocumentName;
+use App\Services\PrintForms\PrintFormLogoApplier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
-use App\Services\PrintForms\PrintFormDocumentName;
-use App\Services\PrintForms\PrintFormLogoApplier;
-use App\Services\PrintForms\PrintFormCapabilityService;
-
 
 class PrintFormGenerationController extends Controller
 {
@@ -56,82 +54,70 @@ class PrintFormGenerationController extends Controller
             ],
         ])->header('Cache-Control', 'private, no-store');
     }
+
     public function options(
         Request $request,
         int $applicationId,
-        InvoiceSourceBuilder $sourceBuilder,
-        InvoiceFormContextBuilder $contextBuilder,
-        PrintFormLogoApplier $logoApplier,
-        PrintFormCapabilityService $capabilities
+        PrintFormContextService $contextService,
+        PrintFormLogoApplier $logoApplier
     ): JsonResponse {
-        $application = Application::findOrFail($applicationId);
-        $application->loadMissing([
-            'insuranceCompany',
-        ]);
+        $application = Application::query()
+            ->with('insuranceCompany')
+            ->findOrFail($applicationId);
 
         Gate::authorize('view', $application);
         Gate::authorize('viewDocuments', $application);
         Gate::authorize('manageDocuments', $application);
 
-
-        $formList = $capabilities->forApplication(
-            $applicationId,
-            (int) $application->insuranceCompany?->id
-        );
-
-        $categories = $capabilities->categories($formList);
         $data = $request->validate([
             'document_date' => [
                 'required',
                 'date_format:Y-m-d',
             ],
+
+            'category' => [
+                'sometimes',
+                'string',
+                'in:client,movement,closing',
+            ],
         ]);
 
-        $source = $sourceBuilder->build(
-            $applicationId,
-            $request->user()
-        );
+        $category = $data['category'] ?? 'closing';
 
-        $forms = $contextBuilder->build(
-            $source,
+        $options = $contextService->options(
+            (int) $application->id,
+            $request->user(),
+            $category,
             $data['document_date']
         );
 
-        if ($forms === []) {
-            throw ValidationException::withMessages([
-                'form' => 'Нет доступных настроенных форм.',
-            ]);
-        }
-
-        $documents = [];
-
-        foreach ($forms as $code => $context) {
-            $documents[] = [
-                'code' => $code,
-                'title' => PrintFormDocumentName::title(
-                    $code,
-                    $context,
-                    $data['document_date']
-                ),
-            ];
-        }
+        $documents = $options['documents'] ?? [];
+        $legalEntityId = $options['legal_entity_id'] ?? null;
 
         return response()->json([
             'data' => [
                 'documents' => $documents,
-                'logo_available' => $logoApplier->available(
-                    (int) $source['legal_entity_id']
-                ),
-                'available_forms' => $formList,
-                'create_categories' => $categories,
+
+                'available_forms' =>
+                    $options['available_forms'] ?? [],
+
+                'create_categories' => $documents !== []
+                    ? [$category => true]
+                    : [],
+
+                'logo_available' => $legalEntityId !== null
+                    && $logoApplier->available(
+                        (int) $legalEntityId
+                    ),
             ],
         ])->header('Cache-Control', 'private, no-store');
     }
+
     public function store(
         Request $request,
         int $applicationId,
-        InvoiceSourceBuilder $sourceBuilder,
-        InvoiceFormContextBuilder $contextBuilder
+        PrintFormContextService $contextService,
+        PrintFormLogoApplier $logoApplier
     ): JsonResponse {
         $application = Application::findOrFail($applicationId);
 
@@ -150,35 +136,114 @@ class PrintFormGenerationController extends Controller
                 'date_format:Y-m-d',
             ],
 
+            'category' => [
+                'sometimes',
+                'string',
+                'in:client,movement,closing',
+            ],
+
+            'form_code' => [
+                'nullable',
+                'string',
+                'max:64',
+                'regex:/^[a-z][a-z0-9_]*$/D',
+            ],
+
             'with_facsimile' => [
                 'sometimes',
                 'boolean',
             ],
+
             'with_logo' => [
                 'sometimes',
                 'boolean',
             ],
         ]);
 
+        $category = $data['category'] ?? 'closing';
+
+        $formCode = isset($data['form_code'])
+            ? trim((string) $data['form_code'])
+            : null;
+
+        if ($formCode === '') {
+            $formCode = null;
+        }
+
+        /*
+         * Для closing form_code не нужен:
+         * создаётся весь связанный комплект sch + zn
+         * и, при наличии дефектовки, sch_def.
+         */
+        if (
+            $category === 'closing'
+            && $formCode !== null
+            && $formCode !== 'sch'
+        ) {
+            throw ValidationException::withMessages([
+                'form_code' =>
+                    'Для закрывающих документов создаётся комплект счёта.',
+            ]);
+        }
+
+        /*
+         * Для client и movement форма должна быть выбрана явно.
+         */
+        if (
+            $category !== 'closing'
+            && $formCode === null
+        ) {
+            throw ValidationException::withMessages([
+                'form_code' =>
+                    'Выберите печатную форму.',
+            ]);
+        }
+
         $withFacsimile = (bool) (
             $data['with_facsimile'] ?? false
         );
-        $withLogo = (bool) ($data['with_logo'] ?? false);
-        $requestHash = hash(
-            'sha256',
-            json_encode([
-                'application_id' => $applicationId,
-                'document_date' => $data['document_date'],
-                'with_facsimile' => $withFacsimile,
 
-                /*
-                 * Без логотипа сохраняем совместимость
-                 * с хешами ранее созданных операций.
-                 */
-                ...($withLogo ? ['with_logo' => true] : []),
-            ], JSON_THROW_ON_ERROR)
+        $withLogo = (bool) (
+            $data['with_logo'] ?? false
         );
 
+        /*
+         * Сохраняем совместимость со старыми операциями:
+         * старый closing-запрос без category/form_code
+         * имеет прежний состав хеша.
+         */
+        $hashData = [
+            'application_id' => $applicationId,
+            'document_date' => $data['document_date'],
+            'with_facsimile' => $withFacsimile,
+        ];
+
+        $isLegacyInvoiceRequest = (
+            $category === 'closing'
+            && $formCode === null
+        );
+
+        if ($isLegacyInvoiceRequest) {
+            if ($withLogo) {
+                $hashData['with_logo'] = true;
+            }
+        } else {
+            $hashData['category'] = $category;
+            $hashData['form_code'] = $formCode;
+            $hashData['with_logo'] = $withLogo;
+        }
+
+        $requestHash = hash(
+            'sha256',
+            json_encode(
+                $hashData,
+                JSON_THROW_ON_ERROR
+            )
+        );
+
+        /*
+         * Идемпотентный повтор уже созданной операции.
+         */
         $existing = PrintFormGeneration::query()
             ->where('request_key', $data['request_key'])
             ->first();
@@ -197,6 +262,10 @@ class PrintFormGenerationController extends Controller
                 . 'для других параметров.'
             );
 
+            /*
+             * Если задача не была поставлена в очередь,
+             * повторный запрос восстанавливает цепочку.
+             */
             if ($existing->status === 'pending') {
                 GeneratePrintFormSet::dispatch($existing->id)
                     ->onQueue('document-previews');
@@ -204,27 +273,53 @@ class PrintFormGenerationController extends Controller
 
             return response()->json(
                 $this->payload($existing),
-                $existing->status === 'pending' ? 202 : 200
+                $existing->status === 'pending'
+                ? 202
+                : 200
             )->header('Cache-Control', 'private, no-store');
         }
 
         /*
-         * Здесь фиксируются:
-         * дата документа;
-         * рассчитанный набор форм;
-         * версии активных шаблонов;
-         * суммы и реквизиты на момент запроса.
+         * Контекстный сервис сам:
+         *
+         * - проверит доступность формы;
+         * - выберет нужный источник;
+         * - проверит активный шаблон;
+         * - подготовит формы и версии шаблонов.
          */
-        $source = $sourceBuilder->build(
+        $prepared = $contextService->build(
             $applicationId,
-            $request->user()
+            $request->user(),
+            $category,
+            $formCode,
+            $data['document_date']
+        );
+
+        $forms = $prepared['forms'] ?? [];
+        $legalEntityId = (int) (
+            $prepared['legal_entity_id'] ?? 0
         );
 
         if (
+            !is_array($forms)
+            || $forms === []
+        ) {
+            throw ValidationException::withMessages([
+                'form' =>
+                    'Не удалось подготовить печатную форму.',
+            ]);
+        }
+
+        if ($legalEntityId <= 0) {
+            throw ValidationException::withMessages([
+                'form' =>
+                    'Не определено юридическое лицо исполнителя.',
+            ]);
+        }
+
+        if (
             $withLogo
-            && !app(PrintFormLogoApplier::class)->available(
-                (int) $source['legal_entity_id']
-            )
+            && !$logoApplier->available($legalEntityId)
         ) {
             throw ValidationException::withMessages([
                 'with_logo' =>
@@ -233,79 +328,79 @@ class PrintFormGenerationController extends Controller
             ]);
         }
 
-        $forms = $contextBuilder->build(
-            $source,
-            $data['document_date']
-        );
-
-        if ($forms === []) {
-            throw ValidationException::withMessages([
-                'form' => 'Не удалось подготовить формы печати.',
-            ]);
-        }
-
         $formCodes = array_values(array_keys($forms));
 
-        $generation = DB::transaction(function () use ($data, $requestHash, $applicationId, $request, $withFacsimile, $withLogo, $formCodes, $forms, $source): PrintFormGeneration {
-            /*
-             * Сериализуем создание операций внутри одного дела.
-             */
-            $lockedApplication = Application::query()
-                ->lockForUpdate()
-                ->findOrFail($applicationId);
+        $generation = DB::transaction(
+            function () use ($data, $requestHash, $applicationId, $request, $category, $formCode, $withFacsimile, $withLogo, $formCodes, $forms, $legalEntityId): PrintFormGeneration {
+                /*
+                 * Сериализуем операции генерации внутри дела.
+                 */
+                $lockedApplication = Application::query()
+                    ->lockForUpdate()
+                    ->findOrFail($applicationId);
 
-            Gate::authorize('view', $lockedApplication);
-            Gate::authorize('viewDocuments', $lockedApplication);
-            Gate::authorize('manageDocuments', $lockedApplication);
-            /*
-             * Повторно проверяем отсутствие операции внутри
-             * транзакции на случай двух параллельных запросов.
-             */
-            $existing = PrintFormGeneration::query()
-                ->lockForUpdate()
-                ->where('request_key', $data['request_key'])
-                ->first();
-
-            if ($existing) {
-                abort_unless(
-                    (int) $existing->application_id === $applicationId
-                    && (int) $existing->created_by_user_id
-                    === (int) $request->user()->id
-                    && hash_equals(
-                        (string) $existing->request_hash,
-                        $requestHash
-                    ),
-                    409,
-                    'Идентификатор операции уже использован.'
+                Gate::forUser($request->user())->authorize(
+                    'view',
+                    $lockedApplication
                 );
 
-                return $existing;
+                Gate::forUser($request->user())->authorize(
+                    'viewDocuments',
+                    $lockedApplication
+                );
+
+                Gate::forUser($request->user())->authorize(
+                    'manageDocuments',
+                    $lockedApplication
+                );
+
+                $existing = PrintFormGeneration::query()
+                    ->lockForUpdate()
+                    ->where('request_key', $data['request_key'])
+                    ->first();
+
+                if ($existing) {
+                    abort_unless(
+                        (int) $existing->application_id
+                        === $applicationId
+                        && (int) $existing->created_by_user_id
+                        === (int) $request->user()->id
+                        && hash_equals(
+                            (string) $existing->request_hash,
+                            $requestHash
+                        ),
+                        409,
+                        'Идентификатор операции уже использован.'
+                    );
+
+                    return $existing;
+                }
+
+                return PrintFormGeneration::create([
+                    'request_key' => $data['request_key'],
+                    'request_hash' => $requestHash,
+
+                    'application_id' => $applicationId,
+                    'created_by_user_id' =>
+                        $request->user()->id,
+
+                    'status' => 'pending',
+
+                    'form_codes' => $formCodes,
+                    'document_date' =>
+                        $data['document_date'],
+                    'with_facsimile' => $withFacsimile,
+
+                    'payload' => [
+                        'forms' => $forms,
+                        'category' => $category,
+                        'form_code' => $formCode,
+                        'legal_entity_id' => $legalEntityId,
+                        'with_logo' => $withLogo,
+                    ],
+                ]);
             }
-
-            return PrintFormGeneration::create([
-                'request_key' => $data['request_key'],
-                'request_hash' => $requestHash,
-
-                'application_id' => $applicationId,
-                'created_by_user_id' => $request->user()->id,
-
-                'status' => 'pending',
-                'form_codes' => $formCodes,
-                'document_date' => $data['document_date'],
-                'with_facsimile' => $withFacsimile,
-
-                /*
-                 * Храним только то, что понадобится генератору.
-                 * Исходный источник можно не сохранять целиком:
-                 * контексты уже содержат зафиксированные данные.
-                 */
-                'payload' => [
-                    'forms' => $forms,
-                    'legal_entity_id' => (int) $source['legal_entity_id'],
-                    'with_logo' => $withLogo,
-                ],
-            ]);
-        });
+        );
 
         if ($generation->status === 'pending') {
             GeneratePrintFormSet::dispatch($generation->id)
@@ -344,15 +439,30 @@ class PrintFormGenerationController extends Controller
             'data' => [
                 'id' => (int) $generation->id,
                 'status' => $generation->status,
+                'category' => $generation->payload['category']
+                    ?? 'closing',
+                'form_code' => $generation->payload['form_code']
+                    ?? null,
                 'form_codes' => $generation->form_codes,
+
                 'document_date' =>
                     $generation->document_date?->format('Y-m-d'),
+
                 'with_facsimile' =>
                     (bool) $generation->with_facsimile,
+
+                'with_logo' =>
+                    (bool) (
+                        $generation->payload['with_logo']
+                        ?? false
+                    ),
+
                 'result' => $generation->result,
                 'error' => $generation->error,
+
                 'started_at' =>
                     $generation->started_at?->toIso8601String(),
+
                 'finished_at' =>
                     $generation->finished_at?->toIso8601String(),
             ],

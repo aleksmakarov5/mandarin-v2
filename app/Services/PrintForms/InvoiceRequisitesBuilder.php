@@ -17,6 +17,24 @@ class InvoiceRequisitesBuilder
         $application = $source['application'] ?? null;
         $insurance = $source['insurance'] ?? null;
         $legal = $source['legal_entity'] ?? null;
+
+        if (
+            !is_array($application)
+            || !is_array($insurance)
+            || !is_array($legal)
+        ) {
+            throw new RuntimeException(
+                'Не подготовлены исходные реквизиты документов.'
+            );
+        }
+
+        $entityType = $this->text($legal, 'entity_type');
+
+        if (!in_array($entityType, ['organization', 'ip'], true)) {
+            throw new RuntimeException(
+                'У исполнителя не указан корректный тип организации.'
+            );
+        }
         $entityType = $this->text($legal, 'entity_type');
 
         if (!in_array($entityType, ['organization', 'ip'], true)) {
@@ -68,15 +86,7 @@ class InvoiceRequisitesBuilder
                 : ''
             );
 
-        if (
-            !is_array($application)
-            || !is_array($insurance)
-            || !is_array($legal)
-        ) {
-            throw new RuntimeException(
-                'Не подготовлены исходные реквизиты документов.'
-            );
-        }
+
 
         $candidates = [
             // Исполнитель — юридическое лицо филиала дела.

@@ -78,6 +78,18 @@
                                     <input v-model="form.legal_address" type="text" class="form-control" />
                                 </div>
 
+                                <label>
+                                    Представитель заказчика — в лице
+
+                                    <input v-model="form.in_face" type="text" maxlength="500" class="form-control"
+                                        placeholder="ФИО и основание полномочий, если требуется" />
+
+                                    <small class="text-muted">
+                                        Текст подставляется в договор вместо ${in_face}.
+                                        Укажите его в форме, подходящей к предложению договора.
+                                    </small>
+                                </label>
+
                                 <div class="col-12 col-md-6">
                                     <label class="form-label small fw-semibold text-muted">
                                         Телефон
@@ -283,6 +295,7 @@ const initialForm = {
     entity_type: 'organization',
     nds_rate: '',
     income_tax_rate: '',
+    in_face: form.in_face.trim() || null,
 };
 
 const form = reactive({ ...initialForm });

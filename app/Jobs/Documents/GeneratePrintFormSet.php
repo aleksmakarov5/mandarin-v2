@@ -61,6 +61,11 @@ class GeneratePrintFormSet implements ShouldQueue
         );
 
         $payload = $generation->payload ?? [];
+
+        $withLogo = (bool) (
+            $payload['with_logo'] ?? false
+        );
+
         $forms = $payload['forms'] ?? [];
         $legalEntityId = (int) (
             $payload['legal_entity_id'] ?? 0
@@ -104,7 +109,7 @@ class GeneratePrintFormSet implements ShouldQueue
                     formCode: $formCode,
                     legalEntityId: $legalEntityId,
                     withFacsimile: (bool) $generation->with_facsimile,
-                    withLogo: (bool) ($payload['with_logo'] ?? false)
+                    withLogo: $withLogo
                 );
 
                 if (

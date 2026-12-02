@@ -24,9 +24,26 @@ class DocxFormPreviewGenerator
         bool $withFacsimile = false,
         bool $withLogo = false
     ): string {
-        if (!in_array($formCode, ['sch', 'zn', 'sch_def'], true)) {
+        $supportedForms = [
+            // Работающий комплект счёта.
+            'sch',
+            'zn',
+            'sch_def',
+
+            // Обычные формы документов клиента.
+            'dk',
+            'if',
+            'sogl',
+
+            // Обычные формы движения автомобиля.
+            'ap',
+            'ap_osmotr',
+            'as',
+        ];
+
+        if (!in_array($formCode, $supportedForms, true)) {
             throw new RuntimeException(
-                'Этот тип печатной формы пока не подключён.'
+                "Генератор формы {$formCode} пока не подключён."
             );
         }
 

@@ -63,7 +63,8 @@
             && applicationId
             && permissions.manage === true
         " :key="`print-create-${applicationId}-${creatingPrintFormsCategory}`
-            " :application-id="applicationId" @close="creatingPrintForms = false" @created="onPrintFormsCreated" />
+            " :application-id="applicationId" :category="creatingPrintFormsCategory"
+            @close="creatingPrintForms = false" @created="onPrintFormsCreated" />
 
     </div>
 </template>
@@ -71,7 +72,9 @@
 <script setup>
 import {
     computed,
-    reactive, onBeforeUnmount,
+    onBeforeUnmount,
+    onMounted,
+    reactive,
     ref,
     watch,
 } from 'vue';
@@ -121,11 +124,8 @@ const {
 
 
 
-const createCategories = ref([]);
-const availablePrintForms = ref([]);
 
-
-
+const printCapabilitiesLoading = ref(false);
 
 const categoryBoard = ref(null);
 const categoryActionBusy = ref(false);
@@ -718,6 +718,10 @@ watch(types, () => {
             selectedTypeIds[code] = '';
         }
     }
+});
+
+onMounted(() => {
+    loadPrintCapabilities();
 });
 
 watch(

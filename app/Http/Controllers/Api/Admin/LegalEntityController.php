@@ -60,6 +60,12 @@ class LegalEntityController extends Controller
             ],
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
+            'in_face' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:500',
+            ],
 
             // Финансовые настройки юридического лица
             'nds_rate' => [
@@ -154,6 +160,12 @@ class LegalEntityController extends Controller
                 'min:0',
                 'max:100',
                 'decimal:0,2',
+            ],
+            'in_face' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:500',
             ],
         ], [
             'nds_rate.numeric' => 'Ставка НДС должна быть числом.',

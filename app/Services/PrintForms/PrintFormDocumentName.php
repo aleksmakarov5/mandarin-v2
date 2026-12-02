@@ -17,6 +17,14 @@ class PrintFormDocumentName
             'zn' => ['Заказ-наряд', 'number'],
             'sch_def' => ['Счёт за дефектовку', 'sch_number'],
 
+            'dk' => ['Договор ремонта', 'number'],
+            'if' => ['Информационный акт', 'number'],
+            'sogl' => ['Соглашение о ремонте', 'number'],
+
+            'ap' => ['Акт приёма автомобиля в ремонт', 'number'],
+            'ap_osmotr' => ['Акт приёма автомобиля на осмотр', 'number'],
+            'as' => ['Акт сдачи автомобиля', 'number'],
+
             default => throw new RuntimeException(
                 "Не настроено название формы {$formCode}."
             ),

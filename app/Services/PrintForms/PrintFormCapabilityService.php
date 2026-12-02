@@ -14,6 +14,14 @@ class PrintFormCapabilityService
      */
     private const HANDLERS = [
         'sch' => 'invoice_bundle',
+
+        'dk' => 'standard',
+        'if' => 'standard',
+        'sogl' => 'standard',
+
+        'ap' => 'standard',
+        'ap_osmotr' => 'standard',
+        'as' => 'standard',
     ];
 
     public function forApplication(
