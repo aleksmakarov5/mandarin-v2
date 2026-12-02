@@ -49,6 +49,7 @@
                 </div>
 
                 <div v-else class="category-actions">
+
                     <button v-if="manage && section.code !== 'unassigned'" type="button"
                         class="category-button category-button-upload" :disabled="busy || loading"
                         @click="emit('upload', section)">
@@ -56,9 +57,11 @@
                         <span>Загрузить</span>
                     </button>
 
-                    <button v-if="manage && section.code !== 'unassigned'" type="button"
-                        class="category-button category-button-create" disabled
-                        title="Генератор шаблонов пока не подключён">
+                    <button v-if="
+                        manage
+                        && createCategories.includes(section.code)
+                    " type="button" class="category-button category-button-create" :disabled="busy || loading"
+                        title="Создать печатный документ" @click="emit('create', section)">
                         <i class="bi bi-file-earmark-plus" aria-hidden="true"></i>
                         <span>Создать</span>
                     </button>
@@ -112,8 +115,8 @@
                         Выбрано: {{ selectedItems.length }}
                     </strong>
 
-                    <button type="button" class="mobile-selection-close" :disabled="busy" title="Снять выделение"
-                        aria-label="Снять выделение" @click="clearSelection">
+                    <button type="button" class="mobile-selection-close" :disabled="busy || loading"
+                        title="Снять выделение" aria-label="Снять выделение" @click="clearSelection">
                         <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
                 </header>
@@ -176,6 +179,10 @@ const props = defineProps({
     manage: { type: Boolean, default: false },
     loading: { type: Boolean, default: false },
     busy: { type: Boolean, default: false },
+    createCategories: {
+        type: Array,
+        default: () => [],
+    },
 });
 
 const emit = defineEmits([
@@ -187,6 +194,7 @@ const emit = defineEmits([
     'move-category',
     'page',
     'rename',
+    'create',
 ]);
 
 const selectedIds = ref(new Set());
@@ -199,6 +207,7 @@ const groupName = `documents-board-${getCurrentInstance().uid}`;
 
 let dragState = null;
 let disposed = false;
+let draggingInitSequence = 0;
 
 function itemsFor(code) {
     return props.itemsByCategory[code] || [];
@@ -325,12 +334,14 @@ onBeforeUnmount(() => {
 });
 
 async function initializeDragging() {
+    const sequence = ++draggingInitSequence;
     destroySortables();
 
     await nextTick();
 
     if (
         disposed
+        || sequence !== draggingInitSequence
         || coarsePointer.value
         || !props.manage
         || props.loading
@@ -435,6 +446,7 @@ onMounted(initializeDragging);
 
 onBeforeUnmount(() => {
     disposed = true;
+    dragState = null;
     destroySortables();
 });
 

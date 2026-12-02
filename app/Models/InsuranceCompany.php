@@ -26,6 +26,11 @@ class InsuranceCompany extends Model
         'legal_entity_id',
         'theme',
         'split_ic_total',
+        'full_name',
+        'inn',
+        'kpp',
+        'osn_osago',
+        'osn_casco',
     ];
 
     protected $casts = [

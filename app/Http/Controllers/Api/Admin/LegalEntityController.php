@@ -37,7 +37,27 @@ class LegalEntityController extends Controller
             'bank_name' => 'nullable|string|max:255',
             'bik' => 'nullable|string|max:20',
             'checking_account' => 'nullable|string|max:50',
+            'correspondent_account' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{20}$/D',
+            ],
             'director_name' => 'nullable|string|max:255',
+            'director_post' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:150',
+            ],
+            'entity_type' => [
+                'sometimes',
+                'required',
+                \Illuminate\Validation\Rule::in([
+                    'organization',
+                    'ip',
+                ]),
+            ],
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
 
@@ -94,7 +114,27 @@ class LegalEntityController extends Controller
             'bank_name' => 'nullable|string|max:255',
             'bik' => 'nullable|string|max:20',
             'checking_account' => 'nullable|string|max:50',
+            'correspondent_account' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{20}$/D',
+            ],
             'director_name' => 'nullable|string|max:255',
+            'director_post' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:150',
+            ],
+            'entity_type' => [
+                'sometimes',
+                'required',
+                \Illuminate\Validation\Rule::in([
+                    'organization',
+                    'ip',
+                ]),
+            ],
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
 

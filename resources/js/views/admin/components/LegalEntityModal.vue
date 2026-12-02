@@ -10,7 +10,8 @@
                             {{ isEdit ? 'Редактировать юр. лицо' : 'Новое юр. лицо' }}
                         </h5>
 
-                        <button type="button" class="btn-close" @click="closeModal"></button>
+                        <button type="button" class="btn-close" :disabled="loading || facsimileBusy"
+                            @click="closeModal"></button>
                     </div>
 
                     <form @submit.prevent="handleSubmit">
@@ -42,7 +43,7 @@
 
                                 <div class="col-12 col-md-6">
                                     <label class="form-label small fw-semibold text-muted">
-                                        ОГРН
+                                        {{ form.entity_type === 'ip' ? 'ОГРНИП' : 'ОГРН' }}
                                     </label>
                                     <input v-model="form.ogrn" type="text" class="form-control" />
                                 </div>
@@ -53,6 +54,21 @@
                                     </label>
                                     <input v-model="form.full_name" type="text" class="form-control"
                                         placeholder="Общество с ограниченной ответственностью «...»" />
+                                </div>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label small fw-semibold text-muted">
+                                        Тип организации
+                                    </label>
+
+                                    <select v-model="form.entity_type" class="form-select">
+                                        <option value="organization">
+                                            Организация
+                                        </option>
+
+                                        <option value="ip">
+                                            Индивидуальный предприниматель
+                                        </option>
+                                    </select>
                                 </div>
 
                                 <div class="col-12">
@@ -85,6 +101,15 @@
 
                                 <div class="col-12 col-md-6">
                                     <label class="form-label small fw-semibold text-muted">
+                                        Должность подписанта
+                                    </label>
+
+                                    <input v-model="form.director_post" type="text" class="form-control" maxlength="150"
+                                        placeholder="Директор / Индивидуальный предприниматель" />
+                                </div>
+
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label small fw-semibold text-muted">
                                         Банк
                                     </label>
                                     <input v-model="form.bank_name" type="text" class="form-control" />
@@ -103,6 +128,21 @@
                                     </label>
                                     <input v-model="form.checking_account" type="text" class="form-control" />
                                 </div>
+                                <div class="col-12 col-md-6">
+                                    <label for="legal-entity-correspondent-account"
+                                        class="form-label small fw-semibold text-muted">
+                                        Корреспондентский счёт банка
+                                    </label>
+
+                                    <input id="legal-entity-correspondent-account" v-model="form.correspondent_account"
+                                        type="text" inputmode="numeric" pattern="[0-9]{20}" maxlength="20"
+                                        class="form-control font-monospace" placeholder="20 цифр" />
+
+                                    <div class="form-text">
+                                        Используется в печатных формах.
+                                        Не путать с расчётным счётом организации.
+                                    </div>
+                                </div>
 
                                 <!-- Финансовые настройки юридического лица -->
                                 <div class="col-12">
@@ -115,6 +155,7 @@
                                         </div>
 
                                         <div class="row g-3">
+
                                             <div class="col-12 col-md-6">
                                                 <label for="legal-entity-nds-rate"
                                                     class="form-label small fw-semibold text-muted">
@@ -156,6 +197,17 @@
                                                     расчёта прибыли.
                                                 </div>
                                             </div>
+                                            <!-- Изображения сохраняются отдельно от реквизитов -->
+                                            <div class="col-12">
+                                                <LegalEntityFacsimilePanel v-if="isEdit && editingId && modalOpened"
+                                                    :key="`${editingId}-${panelVersion}`" :entity-id="editingId"
+                                                    @busy-change="facsimileBusy = $event" />
+
+                                                <div v-else class="small text-muted border rounded p-3">
+                                                    Сначала создайте юридическое лицо.
+                                                    После этого откройте его для загрузки логотипа, печати и подписи.
+                                                </div>
+                                            </div>
                                         </div>
 
                                         <div class="small text-muted mt-3">
@@ -169,11 +221,13 @@
                         </div>
 
                         <div class="modal-footer bg-light border-top py-2 px-4 d-flex justify-content-between">
-                            <button type="button" class="btn btn-outline-secondary btn-sm" @click="closeModal">
+                            <button type="button" :disabled="loading || facsimileBusy"
+                                class="btn btn-outline-secondary btn-sm" @click="closeModal">
                                 Отмена
                             </button>
 
-                            <button type="submit" class="btn btn-primary btn-sm px-4 fw-semibold" :disabled="loading">
+                            <button type="submit" class="btn btn-primary btn-sm px-4 fw-semibold"
+                                :disabled="loading || facsimileBusy">
                                 <span v-if="loading" class="spinner-border spinner-border-sm me-1"></span>
                                 {{ isEdit ? 'Сохранить' : 'Создать' }}
                             </button>
@@ -185,15 +239,30 @@
     </Teleport>
 </template>
 <script setup>
-import { ref, reactive, onMounted } from 'vue';
+import {
+    onBeforeUnmount,
+    onMounted,
+    reactive,
+    ref,
+} from 'vue';
+
 import axios from 'axios';
 
+import LegalEntityFacsimilePanel from './LegalEntityFacsimilePanel.vue';
+
 const emit = defineEmits(['saved']);
+
 const modalRef = ref(null);
+
 let bsModal = null;
+
 const isEdit = ref(false);
 const editingId = ref(null);
 const loading = ref(false);
+
+const facsimileBusy = ref(false);
+const modalOpened = ref(false);
+const panelVersion = ref(0);
 
 const initialForm = {
     name: '',
@@ -202,53 +271,73 @@ const initialForm = {
     kpp: '',
     ogrn: '',
     legal_address: '',
+    actual_address: '',
     phone: '',
     email: '',
     director_name: '',
     bank_name: '',
     bik: '',
     checking_account: '',
-
+    correspondent_account: '',
+    director_post: '',
+    entity_type: 'organization',
     nds_rate: '',
     income_tax_rate: '',
 };
 
 const form = reactive({ ...initialForm });
 
+function handleHidden() {
+    modalOpened.value = false;
+}
+
 onMounted(() => {
     if (window.bootstrap && modalRef.value) {
         bsModal = new window.bootstrap.Modal(
             modalRef.value,
-            { backdrop: 'static' }
+            {
+                backdrop: 'static',
+                keyboard: false,
+            }
+        );
+
+        modalRef.value.addEventListener(
+            'hidden.bs.modal',
+            handleHidden
         );
     }
 });
 
 const open = (item = null) => {
+    if (loading.value || facsimileBusy.value) return;
+
+    Object.assign(form, initialForm);
+
+    isEdit.value = Boolean(item);
+    editingId.value = item?.id ?? null;
+
     if (item) {
-        isEdit.value = true;
-        editingId.value = item.id;
-
-        // Сохраняем прежнюю загрузку всех полей записи.
-        Object.assign(form, item);
-
-        // Для старой записи без ставок показываем пустые поля.
-        // При этом явный ноль не заменяется пустым значением.
-        form.nds_rate = item.nds_rate ?? '';
-        form.income_tax_rate = item.income_tax_rate ?? '';
-    } else {
-        isEdit.value = false;
-        editingId.value = null;
-        Object.assign(form, initialForm);
+        for (const field of Object.keys(initialForm)) {
+            form[field] = item[field] ?? initialForm[field];
+        }
     }
+
+    /*
+     * Новый экземпляр панели при каждом открытии:
+     * перечитывает актуальные изображения.
+     */
+    panelVersion.value += 1;
+    modalOpened.value = true;
 
     bsModal?.show();
 };
 
-const closeModal = () => bsModal?.hide();
+const closeModal = () => {
+    if (loading.value || facsimileBusy.value) return;
 
-// Пустая ставка — не настроена, нулевая — установлена явно.
-// Проверку диапазона и точности выполняет backend.
+    bsModal?.hide();
+};
+
 const normalizeRateForRequest = (value) => {
     if (value === null || value === undefined) {
         return null;
@@ -260,6 +349,8 @@ const normalizeRateForRequest = (value) => {
 };
 
 const handleSubmit = async () => {
+    if (loading.value || facsimileBusy.value) return;
+
     loading.value = true;
 
     try {
@@ -283,6 +374,8 @@ const handleSubmit = async () => {
             );
         }
 
+        loading.value = false;
+
         closeModal();
         emit('saved');
     } catch (err) {
@@ -303,6 +396,15 @@ const handleSubmit = async () => {
         loading.value = false;
     }
 };
+
+onBeforeUnmount(() => {
+    modalRef.value?.removeEventListener(
+        'hidden.bs.modal',
+        handleHidden
+    );
+
+    bsModal?.dispose();
+});
 
 defineExpose({ open, closeModal });
 </script>

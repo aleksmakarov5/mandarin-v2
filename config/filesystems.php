@@ -66,6 +66,18 @@ return [
             'visibility' => 'private',
             'throw' => true,
         ],
+        'print_templates' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/print-templates'),
+            'visibility' => 'private',
+            'throw' => true,
+        ],
+        'legal_assets' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/legal-assets'),
+            'visibility' => 'private',
+            'throw' => true,
+        ],
 
     ],
 

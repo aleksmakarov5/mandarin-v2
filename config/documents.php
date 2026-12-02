@@ -137,13 +137,15 @@ return [
          * оптимизированная фотография и превью —
          * производные файлы.
          */
-        'preserve_originals' => true,
-
-        'optimized_max_side' => 2560,
-        'jpeg_quality' => 82,
-
+        'optimized_max_side' => 1536,
         'preview_max_side' => 380,
-        'preview_jpeg_quality' => 55,
+
+        'jpeg_quality' => 80,
+        'preview_jpeg_quality' => 70,
+
+        'max_output_bytes' => 400 * 1536,
+        'preview_max_output_bytes' => 80 * 1024,
+        'min_jpeg_quality' => 35,
 
         'max_pixels' => 80000000,
         /*

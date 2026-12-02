@@ -32,6 +32,43 @@ class InsuranceCompanyController extends Controller
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
             'address' => 'nullable|string|max:500',
+
+            // Реквизиты страховой для печатных форм.
+            'full_name' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:500',
+            ],
+
+            'inn' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{10}([0-9]{2})?$/D',
+            ],
+
+            'kpp' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{9}$/D',
+            ],
+
+            'osn_osago' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:10000',
+            ],
+
+            'osn_casco' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:10000',
+            ],
+
             'split_ic_total' => ['sometimes', 'boolean'],
         ]);
 
@@ -67,7 +104,21 @@ class InsuranceCompanyController extends Controller
         } elseif (in_array('manager', $columns, true)) {
             $data['manager'] = $curatorValue;
         }
-
+        // Реквизиты и основания для печатных форм.
+        foreach ([
+            'full_name',
+            'inn',
+            'kpp',
+            'osn_osago',
+            'osn_casco',
+        ] as $column) {
+            if (
+                array_key_exists($column, $validated)
+                && in_array($column, $columns, true)
+            ) {
+                $data[$column] = $validated[$column];
+            }
+        }
         $company = InsuranceCompany::create($data);
 
         return response()->json([
@@ -89,6 +140,43 @@ class InsuranceCompanyController extends Controller
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
             'address' => 'nullable|string|max:500',
+
+            // Реквизиты страховой для печатных форм.
+            'full_name' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:500',
+            ],
+
+            'inn' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{10}([0-9]{2})?$/D',
+            ],
+
+            'kpp' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'regex:/^[0-9]{9}$/D',
+            ],
+
+            'osn_osago' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:10000',
+            ],
+
+            'osn_casco' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:10000',
+            ],
+
             'split_ic_total' => ['sometimes', 'boolean'],
         ]);
 
@@ -102,9 +190,22 @@ class InsuranceCompanyController extends Controller
             'phone',
             'email',
             'address',
+
+            // Реквизиты страховой.
+            'full_name',
+            'inn',
+            'kpp',
+
+            // Основания для документов.
+            'osn_osago',
+            'osn_casco',
+
             'split_ic_total',
         ] as $col) {
-            if (array_key_exists($col, $validated) && in_array($col, $columns, true)) {
+            if (
+                array_key_exists($col, $validated)
+                && in_array($col, $columns, true)
+            ) {
                 $data[$col] = $validated[$col];
             }
         }

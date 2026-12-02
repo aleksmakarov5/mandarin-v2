@@ -47,15 +47,23 @@
             <DocumentCategoryBoard :key="`category-board-${applicationId}`" ref="categoryBoard" :sections="sections"
                 :items-by-category="itemsByCategory" :meta-by-category="metaByCategory" :counts="counts"
                 :manage="permissions.manage === true" :loading="loading"
-                :busy="categoryActionBusy || documentActionBusy" @open="openDocumentViewer" @upload="openSectionUpload"
-                @change-category="assigning = $event" @download="downloadFromTile"
-                @delete-selected="deleteSelectedDocuments" @move-category="moveDocumentCategory"
-                @page="({ code, page }) => loadSection(code, page)" @rename="renameDocument" />
+                :busy="categoryActionBusy || documentActionBusy" :create-categories="createCategories"
+                @open="openDocumentViewer" @upload="openSectionUpload" @change-category="assigning = $event"
+                @download="downloadFromTile" @delete-selected="deleteSelectedDocuments"
+                @move-category="moveDocumentCategory" @page="({ code, page }) => loadSection(code, page)"
+                @rename="renameDocument" @create="openPrintFormCreate" />
         </template>
 
         <DocumentAssignTypeModal v-if="assigning && applicationId" :key="`${applicationId}-${assigning.id}`"
             :application-id="applicationId" :document="assigning" :types="types" @close="assigning = null"
             @saved="onAssigned" />
+
+        <PrintFormCreateModal v-if="
+            creatingPrintForms
+            && applicationId
+            && permissions.manage === true
+        " :key="`print-create-${applicationId}-${creatingPrintFormsCategory}`
+            " :application-id="applicationId" @close="creatingPrintForms = false" @created="onPrintFormsCreated" />
 
     </div>
 </template>
@@ -74,24 +82,22 @@ import DocumentCategoryBoard
     from './components/DocumentCategoryBoard.vue';
 import { documentRequestKey }
     from './services/documentRequestKey';
+import PrintFormCreateModal
+    from './components/PrintFormCreateModal.vue';
 
 import { useDocumentViewer }
     from './composables/useDocumentViewer';
 
 import { documentCategories } from './documentCategories';
 import { useDocuments } from './composables/useDocuments';
-import DocumentTile from './components/DocumentTile.vue';
 
 
 import DocumentAssignTypeModal
     from './components/DocumentAssignTypeModal.vue';
 
-import DocumentFilesModal
-    from './components/DocumentFilesModal.vue';
+
 import { useDocumentUploadWindow }
     from './composables/useDocumentUploadWindow';
-
-
 
 const props = defineProps({
     applicationId: {
@@ -100,11 +106,118 @@ const props = defineProps({
     },
 });
 
+const {
+    applicationId,
+    itemsByCategory,
+    metaByCategory,
+    types,
+    counts,
+    permissions,
+    loading,
+    error,
+    loadAll,
+    loadSection,
+} = useDocuments(() => props.applicationId);
+
+
+
+const createCategories = ref([]);
+const availablePrintForms = ref([]);
+
+
+
+
 const categoryBoard = ref(null);
 const categoryActionBusy = ref(false);
 const categoryActionError = ref('');
 
 const deleteRequestKeys = new Map();
+
+let printCapabilitiesController = null;
+let printCapabilitiesSequence = 0;
+
+async function loadPrintCapabilities() {
+    const id = Number(applicationId.value);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        createCategories.value = [];
+        availablePrintForms.value = [];
+        return;
+    }
+
+    printCapabilitiesController?.abort();
+
+    const sequence = ++printCapabilitiesSequence;
+    const controller = new AbortController();
+
+    printCapabilitiesController = controller;
+
+    try {
+        const response = await axios.get(
+            `/api/applications/${id}`
+            + '/print-form-capabilities',
+            {
+                signal: controller.signal,
+                headers: {
+                    Accept: 'application/json',
+                },
+            }
+        );
+
+        if (
+            sequence !== printCapabilitiesSequence
+            || controller.signal.aborted
+        ) {
+            return;
+        }
+
+        const data = response.data?.data;
+
+        availablePrintForms.value = Array.isArray(data?.forms)
+            ? data.forms
+            : [];
+
+        createCategories.value = Object.entries(
+            data?.categories || {}
+        )
+            .filter(([, enabled]) => enabled === true)
+            .map(([category]) => category);
+    } catch (requestError) {
+        if (
+            controller.signal.aborted
+            || requestError.code === 'ERR_CANCELED'
+        ) {
+            return;
+        }
+
+        console.error(
+            'Не удалось загрузить доступность печатных форм.',
+            requestError
+        );
+
+        createCategories.value = [];
+        availablePrintForms.value = [];
+    } finally {
+        if (printCapabilitiesController === controller) {
+            printCapabilitiesController = null;
+        }
+    }
+}
+
+watch(
+    () => applicationId.value,
+    id => {
+        if (id) {
+            loadPrintCapabilities();
+        } else {
+            createCategories.value = [];
+            availablePrintForms.value = [];
+        }
+    },
+    {
+        immediate: true,
+    }
+);
 
 async function moveDocumentCategory({ item, category }) {
     if (
@@ -294,12 +407,15 @@ function stopDownloadWaiting() {
     downloadingIds.value = new Set();
 }
 
-watch(
-    () => props.applicationId,
-    stopDownloadWaiting
-);
 
-onBeforeUnmount(stopDownloadWaiting);
+onBeforeUnmount(() => {
+    stopDownloadWaiting();
+
+    printCapabilitiesController?.abort();
+    printCapabilitiesSequence += 1;
+});
+
+
 async function renameDocument(item) {
     if (documentActionBusy.value || !permissions.value.manage) return;
 
@@ -394,21 +510,37 @@ async function deleteDocument(item) {
         documentActionBusy.value = false;
     }
 }
-const {
-    applicationId,
-    itemsByCategory,
-    metaByCategory,
-    types,
-    counts,
-    permissions,
-    loading,
-    error,
-    loadAll,
-    loadSection,
-} = useDocuments(() => props.applicationId);
+
 
 const assigning = ref(null);
+const creatingPrintForms = ref(false);
+const creatingPrintFormsCategory = ref('closing');
 
+function openPrintFormCreate(section) {
+    if (
+        !applicationId.value
+        || permissions.value.manage !== true
+        || loading.value
+        || !section?.code
+        || !createCategories.value.includes(section.code)
+    ) {
+        return;
+    }
+
+    creatingPrintFormsCategory.value = section.code;
+    creatingPrintForms.value = true;
+}
+
+async function onPrintFormsCreated(payload) {
+    if (
+        Number(payload.applicationId)
+        !== Number(applicationId.value)
+    ) {
+        return;
+    }
+
+    await loadAll();
+}
 const {
     uploadModalRef,
     lastProcessingFinished,
@@ -590,9 +722,18 @@ watch(types, () => {
 
 watch(
     () => props.applicationId,
-    () => {
+    id => {
         assigning.value = null;
+        creatingPrintForms.value = false;
         resetTypeSelection();
+        stopDownloadWaiting();
+
+        if (!id) {
+            createCategories.value = [];
+            return;
+        }
+
+        loadPrintCapabilities();
     }
 );
 
@@ -601,6 +742,7 @@ watch(
     allowed => {
         if (allowed !== true) {
             assigning.value = null;
+            creatingPrintForms.value = false;
             resetTypeSelection();
         }
     }

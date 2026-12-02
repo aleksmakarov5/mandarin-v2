@@ -38,9 +38,10 @@ class DocumentDownloadController extends Controller
             ->where('is_current', true)
             ->where('processing_status', 'ready')
             ->whereIn('file_role', [
-                'original',
                 'generated_docx',
                 'generated_pdf',
+                'original',
+                'archive',
             ]);
 
         $hasPhotos = (clone $originals)
@@ -117,26 +118,56 @@ class DocumentDownloadController extends Controller
                     );
             }
         } else {
-            $files = $originals
-                ->orderBy('sort_order')
-                ->orderBy('id')
-                ->limit(2)
-                ->get();
-
-            abort_if($files->isEmpty(), 404, 'Готовых файлов нет.');
-
             /*
-             * Для старых многофайловых документов не выбираем
-             * произвольный файл вместо нужного пользователю.
+             * Печатные формы: скачиваем исходный DOCX.
+             * PDF используется отдельно для просмотра и почты.
              */
-            abort_if(
-                $files->count() > 1,
-                409,
-                'В документе несколько файлов. '
-                . 'Скачайте нужный файл из окна просмотра.'
-            );
+            $file = DocumentFile::query()
+                ->where('document_id', $document->id)
+                ->where('is_current', true)
+                ->where('processing_status', 'ready')
+                ->where('file_role', 'generated_docx')
+                ->where('extension', 'docx')
+                ->orderByDesc('id')
+                ->first();
 
-            $file = $files->first();
+            if ($file === null) {
+                /*
+                 * Обычные загруженные файлы.
+                 *
+                 * generated_pdf и preview_pdf не включаем:
+                 * производное представление не заменяет исходник.
+                 * Загруженный пользователем PDF с ролью original
+                 * по-прежнему скачивается как PDF.
+                 */
+                $files = DocumentFile::query()
+                    ->where('document_id', $document->id)
+                    ->where('is_current', true)
+                    ->where('processing_status', 'ready')
+                    ->whereIn('file_role', [
+                        'original',
+                        'archive',
+                    ])
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->limit(2)
+                    ->get();
+
+                abort_if(
+                    $files->isEmpty(),
+                    404,
+                    'Исходный файл для скачивания отсутствует.'
+                );
+
+                abort_if(
+                    $files->count() > 1,
+                    409,
+                    'В документе несколько исходных файлов. '
+                    . 'Выберите нужный файл в окне просмотра.'
+                );
+
+                $file = $files->first();
+            }
         }
 
         $url = URL::temporarySignedRoute(
@@ -218,33 +249,21 @@ class DocumentDownloadController extends Controller
 
         $extension = strtolower((string) $file->extension);
 
-        $name = trim((string) $document->title);
+        $title = trim((string) $document->title);
 
-        if ($name === '') {
-            $name = 'document-' . $document->id;
+        if ($title === '') {
+            $title = 'document-' . $document->id;
         }
 
-        $name = str_replace(
-            ['/', '\\', "\r", "\n", "\0"],
-            '_',
-            $name
+        $name = \App\Services\PrintForms\PrintFormDocumentName::fileName(
+            $title,
+            $extension
         );
-
-        $name = preg_replace('/[\x00-\x1F\x7F]/u', '_', $name)
-            ?: 'document-' . $document->id;
-
-        if (
-            $extension !== ''
-            && !str_ends_with(strtolower($name), '.' . $extension)
-        ) {
-            $name .= '.' . $extension;
-        }
 
         $disposition = HeaderUtils::makeDisposition(
             'attachment',
             $name,
-            'document-' . $document->id
-            . ($extension !== '' ? '.' . $extension : '')
+            'document-' . $document->id . '.' . $extension
         );
 
         $stream = $disk->readStream($file->storage_path);

@@ -12,8 +12,10 @@
                 </small>
             </div>
 
-            <!-- Главная кнопка создания -->
-            <button class="btn btn-primary btn-sm px-3 d-flex align-items-center flex-shrink-0 shadow-sm"
+            <!-- Главная кнопка создания.
+     У модуля печатных форм собственная кнопка добавления. -->
+            <button v-if="currentTab !== 'print-forms'" type="button"
+                class="btn btn-primary btn-sm px-3 d-flex align-items-center flex-shrink-0 shadow-sm"
                 @click="handleCreateNew">
                 <i class="bi bi-plus-lg me-1"></i>
                 <span>{{ createButtonText }}</span>
@@ -77,6 +79,13 @@
                         <i class="bi bi-building me-1"></i>
                         <span>Страховые</span>
                         <span class="chip-count">{{ companies.length }}</span>
+                    </button>
+
+                    <!-- Печатные формы -->
+                    <button type="button" class="tab-chip" :class="{ active: currentTab === 'print-forms' }"
+                        @click="setTab('print-forms')">
+                        <i class="bi bi-file-earmark-word me-1"></i>
+                        <span>Печатные формы</span>
                     </button>
 
                     <!-- 7. Роли -->
@@ -157,10 +166,9 @@
                             <tr>
                                 <th style="width: 60px;">ID</th>
                                 <th>ФИО</th>
-                                <th>Email / Логин</th>
-                                <th>Телефон</th>
-                                <th>Роль</th>
-                                <th>Город</th>
+                                <th>Email / Телефон</th>
+                                <th>Филиалы и роли</th>
+                                <th>Города</th>
                                 <th class="text-end" style="width: 110px;">Действия</th>
                             </tr>
                         </thead>
@@ -215,7 +223,7 @@
                                 </td>
                             </tr>
                             <tr v-if="users.length === 0">
-                                <td colspan="7" class="text-center py-5 text-muted">Пользователи не найдены</td>
+                                <td colspan="6" class="text-center py-5 text-muted">Пользователи не найдены</td>
                             </tr>
                         </tbody>
                     </table>
@@ -514,8 +522,15 @@
                                         }}
                                     </span>
                                 </td>
+
                                 <td class="text-end">
                                     <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-light border"
+                                            title="Доступные печатные формы"
+                                            aria-label="Настроить доступные печатные формы"
+                                            @click="printFormsCompany = comp">
+                                            <i class="bi bi-file-earmark-word"></i>
+                                        </button>
                                         <button class="btn btn-light border" title="Редактировать тему и данные"
                                             @click="insuranceCompanyModalRef?.open(comp)">
                                             <i class="bi bi-pencil"></i>
@@ -535,7 +550,11 @@
                     </table>
                 </div>
             </div>
+            <InsuranceCompanyPrintForms v-if="printFormsCompany" :key="printFormsCompany.id"
+                :company="printFormsCompany" @close="printFormsCompany = null" />
         </div>
+
+
 
         <!-- ВКЛАДКА: АВТОСЕРВИСЫ (СТО) -->
         <div v-if="currentTab === 'services'" class="content-block">
@@ -827,6 +846,11 @@
             </div>
         </div>
 
+        <!-- ВКЛАДКА: ПЕЧАТНЫЕ ФОРМЫ -->
+        <div v-if="currentTab === 'print-forms'" class="content-block">
+            <AdminPrintForms />
+        </div>
+
         <!-- ВКЛАДКА: ПРОИЗВОДСТВЕННЫЙ КАЛЕНДАРЬ -->
         <div v-if="currentTab === 'calendar'" class="content-block">
             <!-- Панель управления годом и автозаполнением -->
@@ -948,6 +972,10 @@ import StatusModal from './components/StatusModal.vue';
 import CalendarModal from './components/CalendarModal.vue';
 import FinanceStatusModal from './components/FinanceStatusModal.vue';
 import ServiceModal from './components/ServiceModal.vue';
+import AdminPrintForms from '../../components/admin/print-forms/AdminPrintForms.vue';
+import InsuranceCompanyPrintForms
+    from '../../components/admin/print-forms/InsuranceCompanyPrintForms.vue';
+
 
 const tabsScrollRef = ref(null);
 const canScrollLeft = ref(false);
@@ -1163,6 +1191,7 @@ const legalEntityModalRef = ref(null);
 const ourCompanyModalRef = ref(null);
 const cityModalRef = ref(null);
 const insuranceCompanyModalRef = ref(null);
+const printFormsCompany = ref(null);
 const groupModalRef = ref(null);
 
 const setTab = (tab) => {

@@ -242,6 +242,18 @@ class DocumentPublicationService
                 $thumbnail = $normalized['thumbnail'];
 
                 $storedSize = $normalized['main']['size'];
+                $maxPhotoBytes = (int) config(
+                    'documents.photos.max_output_bytes',
+                    1152 * 1536
+                );
+
+                if ($storedSize > $maxPhotoBytes) {
+                    throw new RuntimeException(
+                        'Подготовленная фотография превышает лимит '
+                        . $maxPhotoBytes
+                        . ' байт.'
+                    );
+                }
                 $sha256 = $normalized['main']['sha256'];
 
                 $imageWidth = $normalized['main']['width'];
@@ -777,6 +789,11 @@ class DocumentPublicationService
                 'application/x-zip',
                 'application/x-zip-compressed',
             ],
+            'rar' => [
+                'application/vnd.rar',
+                'application/x-rar',
+                'application/x-rar-compressed',
+            ],
             'docx' => [
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'application/zip',
@@ -805,6 +822,7 @@ class DocumentPublicationService
                 'application/x-empty',
                 'inode/x-empty',
             ],
+
 
         ];
 

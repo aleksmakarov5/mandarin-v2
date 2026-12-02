@@ -35,12 +35,12 @@ class PhotoNormalizationService
 
         $maxSide = (int) config(
             'documents.photos.optimized_max_side',
-            2560
+            1536
         );
 
         $thumbnailSide = (int) config(
             'documents.photos.preview_max_side',
-            480
+            380
         );
 
         $quality = (int) config(
@@ -50,13 +50,42 @@ class PhotoNormalizationService
 
         $thumbnailQuality = (int) config(
             'documents.photos.preview_jpeg_quality',
-            75
+            70
         );
 
         $maxPixels = (int) config(
             'documents.photos.max_pixels',
             80000000
         );
+
+        $maxOutputBytes = (int) config(
+            'documents.photos.max_output_bytes',
+            400 * 1024
+        );
+
+        $previewMaxOutputBytes = (int) config(
+            'documents.photos.preview_max_output_bytes',
+            80 * 1024
+        );
+
+        $minQuality = (int) config(
+            'documents.photos.min_jpeg_quality',
+            35
+        );
+
+        if ($maxOutputBytes <= 0) {
+            throw new RuntimeException(
+                'Некорректный лимит размера фотографии.'
+            );
+        }
+
+        $sourceSize = filesize($sourcePath);
+
+        if ($sourceSize === false || $sourceSize <= 0) {
+            throw new RuntimeException(
+                'Не удалось определить размер фотографии.'
+            );
+        }
 
         if (
             $maxSide <= 0
@@ -94,6 +123,9 @@ class PhotoNormalizationService
                     'Изображение превышает допустимые размеры.'
                 );
             }
+            $canPreserveMain = $mime === 'image/jpeg'
+                && $sourceSize <= $maxOutputBytes
+                && max($width, $height) <= $maxSide;
         } finally {
             $probe->clear();
             $probe->destroy();
@@ -182,14 +214,39 @@ class PhotoNormalizationService
                 );
             }
 
-            $main = $this->encodeJpeg(
-                $image,
-                $quality
-            );
+            if ($canPreserveMain) {
+                /*
+                 * JPEG уже подходит:
+                 * размер не больше 400 КБ,
+                 * разрешение не превышает maxSide.
+                 *
+                 * Основной файл сохраняем байт-в-байт
+                 * без повторного JPEG-кодирования.
+                 */
+                $main = $this->copyOriginalJpeg(
+                    $sourcePath,
+                    (int) $sourceSize,
+                    $width,
+                    $height
+                );
+            } else {
+                /*
+                 * Большой JPEG, PNG, HEIC, WebP и другие
+                 * форматы преобразуются в JPEG до лимита.
+                 */
+                $main = $this->encodeJpeg(
+                    $image,
+                    $quality,
+                    $maxOutputBytes,
+                    $minQuality
+                );
+            }
 
             $thumbnail = $this->encodeJpeg(
                 $thumbnailImage,
-                $thumbnailQuality
+                $thumbnailQuality,
+                $previewMaxOutputBytes,
+                $minQuality
             );
 
             return [
@@ -219,31 +276,224 @@ class PhotoNormalizationService
     }
 
     private function encodeJpeg(
-        \Imagick $image,
-        int $quality
+        \Imagick $source,
+        int $preferredQuality,
+        int $maxBytes,
+        int $minQuality
     ): array {
-        $image->setImageFormat('jpeg');
-        $image->setImageCompression(
-            \Imagick::COMPRESSION_JPEG
-        );
-        $image->setImageCompressionQuality($quality);
-        $image->setInterlaceScheme(
-            \Imagick::INTERLACE_PLANE
-        );
-        $image->setImagePage(0, 0, 0, 0);
+        if ($maxBytes <= 0) {
+            throw new RuntimeException(
+                'Некорректный лимит размера JPEG.'
+            );
+        }
 
+        $minQuality = max(10, min(90, $minQuality));
+
+        $preferredQuality = max(
+            $minQuality,
+            min(95, $preferredQuality)
+        );
+
+        $working = clone $source;
+
+        try {
+            /*
+             * Сначала пытаемся уложиться в лимит
+             * только изменением качества.
+             */
+            for ($resizeAttempt = 0; $resizeAttempt < 12; $resizeAttempt++) {
+                $low = $minQuality;
+                $high = $preferredQuality;
+                $best = null;
+
+                /*
+                 * Ищем самое высокое качество,
+                 * которое помещается в maxBytes.
+                 */
+                while ($low <= $high) {
+                    $quality = intdiv($low + $high, 2);
+
+                    $candidate = $this->encodeJpegCandidate(
+                        $working,
+                        $quality
+                    );
+
+                    if ($candidate['size'] <= $maxBytes) {
+                        if (
+                            is_array($best)
+                            && is_resource($best['stream'] ?? null)
+                        ) {
+                            fclose($best['stream']);
+                        }
+
+                        $best = $candidate;
+                        $low = $quality + 1;
+                    } else {
+                        fclose($candidate['stream']);
+                        $high = $quality - 1;
+                    }
+                }
+
+                if (is_array($best)) {
+                    $metadata = stream_get_meta_data(
+                        $best['stream']
+                    );
+
+                    $sha256 = hash_file(
+                        'sha256',
+                        $metadata['uri']
+                    );
+
+                    if (
+                        $sha256 === false
+                        || !rewind($best['stream'])
+                    ) {
+                        fclose($best['stream']);
+
+                        throw new RuntimeException(
+                            'Не удалось проверить подготовленный JPEG.'
+                        );
+                    }
+
+                    return [
+                        'stream' => $best['stream'],
+                        'size' => $best['size'],
+                        'sha256' => $sha256,
+                        'width' => $best['width'],
+                        'height' => $best['height'],
+                        'quality' => $best['quality'],
+                    ];
+                }
+
+                /*
+                 * Даже при минимальном качестве файл слишком большой.
+                 * Уменьшаем изображение ещё на 15 процентов.
+                 */
+                $currentWidth = $working->getImageWidth();
+                $currentHeight = $working->getImageHeight();
+                $currentSide = max($currentWidth, $currentHeight);
+
+                $nextSide = max(
+                    320,
+                    (int) floor($currentSide * 0.85)
+                );
+
+                if ($nextSide >= $currentSide) {
+                    break;
+                }
+
+                $working->thumbnailImage(
+                    $nextSide,
+                    $nextSide,
+                    true
+                );
+            }
+        } finally {
+            $working->clear();
+            $working->destroy();
+        }
+
+        throw new RuntimeException(
+            'Не удалось сжать изображение до '
+            . number_format($maxBytes / 1024, 0, ',', ' ')
+            . ' КБ.'
+        );
+    }
+    private function copyOriginalJpeg(
+        string $sourcePath,
+        int $size,
+        int $width,
+        int $height
+    ): array {
         $stream = tmpfile();
 
         if ($stream === false) {
             throw new RuntimeException(
-                'Не удалось создать рабочий JPEG.'
+                'Не удалось создать поток исходного JPEG.'
+            );
+        }
+
+        $source = fopen($sourcePath, 'rb');
+
+        if ($source === false) {
+            fclose($stream);
+
+            throw new RuntimeException(
+                'Не удалось открыть исходный JPEG.'
             );
         }
 
         try {
+            $copied = stream_copy_to_stream(
+                $source,
+                $stream
+            );
+        } finally {
+            fclose($source);
+        }
+
+        if (
+            $copied === false
+            || $copied !== $size
+            || !fflush($stream)
+            || !rewind($stream)
+        ) {
+            fclose($stream);
+
+            throw new RuntimeException(
+                'Не удалось скопировать исходный JPEG.'
+            );
+        }
+
+        $metadata = stream_get_meta_data($stream);
+        $sha256 = hash_file('sha256', $metadata['uri']);
+
+        if ($sha256 === false) {
+            fclose($stream);
+
+            throw new RuntimeException(
+                'Не удалось вычислить SHA-256 исходного JPEG.'
+            );
+        }
+
+        return [
+            'stream' => $stream,
+            'size' => $size,
+            'sha256' => $sha256,
+            'width' => $width,
+            'height' => $height,
+            'quality' => null,
+            'preserved' => true,
+        ];
+    }
+    private function encodeJpegCandidate(
+        \Imagick $source,
+        int $quality
+    ): array {
+        $stream = tmpfile();
+
+        if ($stream === false) {
+            throw new RuntimeException(
+                'Не удалось создать временный JPEG.'
+            );
+        }
+
+        $image = clone $source;
+
+        try {
+            $image->setImageFormat('jpeg');
+            $image->setImageCompression(
+                \Imagick::COMPRESSION_JPEG
+            );
+            $image->setImageCompressionQuality($quality);
+            $image->setInterlaceScheme(
+                \Imagick::INTERLACE_PLANE
+            );
+            $image->setImagePage(0, 0, 0, 0);
+
             if (!$image->writeImageFile($stream)) {
                 throw new RuntimeException(
-                    'Не удалось записать JPEG.'
+                    'Не удалось записать JPEG-кандидат.'
                 );
             }
 
@@ -253,38 +503,30 @@ class PhotoNormalizationService
                 );
             }
 
-            $metadata = stream_get_meta_data($stream);
             $stat = fstat($stream);
-
             $size = (int) ($stat['size'] ?? 0);
-            $sha256 = hash_file(
-                'sha256',
-                $metadata['uri']
-            );
 
-            if ($size <= 0 || $sha256 === false) {
+            if ($size <= 0) {
                 throw new RuntimeException(
-                    'Не удалось проверить подготовленный JPEG.'
-                );
-            }
-
-            if (!rewind($stream)) {
-                throw new RuntimeException(
-                    'Не удалось подготовить JPEG к сохранению.'
+                    'Получен пустой JPEG.'
                 );
             }
 
             return [
                 'stream' => $stream,
                 'size' => $size,
-                'sha256' => $sha256,
                 'width' => $image->getImageWidth(),
                 'height' => $image->getImageHeight(),
+                'quality' => $quality,
             ];
         } catch (Throwable $error) {
             fclose($stream);
 
             throw $error;
+        } finally {
+            $image->clear();
+            $image->destroy();
         }
     }
 }
+

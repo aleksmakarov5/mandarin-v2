@@ -80,7 +80,34 @@ export async function optimizeUploadPhoto(file) {
 
     try {
         decoded = await loadImage(file);
+        const maxBytes = 400 * 1024;
+        const maxSide = 2560;
+        const maxPixels = 80000000;
 
+        const isJpeg = [
+            'image/jpeg',
+            'image/jpg',
+        ].includes(String(file.type).toLowerCase());
+
+        const fitsDimensions =
+            width > 0
+            && height > 0
+            && Math.max(width, height) <= maxSide
+            && width <= Math.floor(maxPixels / height);
+
+        if (
+            isJpeg
+            && file.size <= maxBytes
+            && fitsDimensions
+        ) {
+            /*
+             * Файл уже подходит:
+             * не создаём canvas и не перекодируем JPEG.
+             *
+             * decoded нужен только для проверки размеров.
+             */
+            return file;
+        }
         const { width, height } = decoded;
 
         if (

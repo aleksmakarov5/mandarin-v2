@@ -547,6 +547,44 @@ Route::middleware('auth:sanctum')->group(function () {
     )
         ->whereNumber('id')
         ->whereNumber('batchId');
+
+    Route::post(
+        'applications/{applicationId}/print-form-generations',
+        [
+            \App\Http\Controllers\Api\PrintFormGenerationController::class,
+            'store',
+        ]
+    )
+        ->whereNumber('applicationId')
+        ->name('api.print-forms.generations.store');
+
+    Route::get(
+        'applications/{applicationId}/print-form-generations/{generationId}',
+        [
+            \App\Http\Controllers\Api\PrintFormGenerationController::class,
+            'show',
+        ]
+    )
+        ->whereNumber('applicationId')
+        ->whereNumber('generationId')
+        ->name('api.print-forms.generations.show');
+    Route::get(
+        'applications/{applicationId}/print-form-options',
+        [
+            \App\Http\Controllers\Api\PrintFormGenerationController::class,
+            'options',
+        ]
+    )->whereNumber('applicationId');
+
+
+    Route::get(
+        'applications/{applicationId}/print-form-capabilities',
+        [
+            \App\Http\Controllers\Api\PrintFormGenerationController::class,
+            'capabilities',
+        ]
+    )
+        ->whereNumber('applicationId');
     // Эндпоинт опций справочника работ для сметы
 
 });
@@ -569,5 +607,85 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureIsSystemAdmin::cla
         Route::apiResource('services', \App\Http\Controllers\Api\Admin\ServiceController::class);
         Route::post('calendar-exceptions/defaults', [\App\Http\Controllers\Api\Admin\CalendarExceptionController::class, 'generateDefaults']);
         Route::apiResource('calendar-exceptions', \App\Http\Controllers\Api\Admin\CalendarExceptionController::class);
+        Route::get(
+            'print-forms',
+            [\App\Http\Controllers\Api\Admin\PrintFormController::class, 'index']
+        );
+
+        Route::post(
+            'print-forms',
+            [\App\Http\Controllers\Api\Admin\PrintFormController::class, 'store']
+        );
+
+        Route::put(
+            'print-forms/{formId}',
+            [\App\Http\Controllers\Api\Admin\PrintFormController::class, 'update']
+        )->whereNumber('formId');
+
+        Route::post(
+            'print-forms/{formId}/templates',
+            [\App\Http\Controllers\Api\Admin\PrintFormController::class, 'uploadTemplate']
+        )->whereNumber('formId');
+
+        Route::get(
+            'print-forms/{formId}/templates/{templateId}/download',
+            [\App\Http\Controllers\Api\Admin\PrintFormController::class, 'downloadTemplate']
+        )
+            ->whereNumber('formId')
+            ->whereNumber('templateId');
+
+        Route::get(
+            'insurance-companies/{companyId}/print-forms',
+            [
+                \App\Http\Controllers\Api\Admin\InsuranceCompanyPrintFormController::class,
+                'index',
+            ]
+        )->whereNumber('companyId');
+
+        Route::put(
+            'insurance-companies/{companyId}/print-forms',
+            [
+                \App\Http\Controllers\Api\Admin\InsuranceCompanyPrintFormController::class,
+                'update',
+            ]
+        )->whereNumber('companyId');
+
+        Route::get(
+            'legal-entities/{entityId}/facsimile',
+            [
+                \App\Http\Controllers\Api\Admin\LegalEntityFacsimileController::class,
+                'index',
+            ]
+        )->whereNumber('entityId');
+
+        Route::get(
+            'legal-entities/{entityId}/facsimile/{kind}',
+            [
+                \App\Http\Controllers\Api\Admin\LegalEntityFacsimileController::class,
+                'show',
+            ]
+        )
+            ->whereNumber('entityId')
+            ->where('kind', 'stamp|signature|logo');
+
+        Route::post(
+            'legal-entities/{entityId}/facsimile/{kind}',
+            [
+                \App\Http\Controllers\Api\Admin\LegalEntityFacsimileController::class,
+                'store',
+            ]
+        )
+            ->whereNumber('entityId')
+            ->where('kind', 'stamp|signature|logo');
+
+        Route::delete(
+            'legal-entities/{entityId}/facsimile/{kind}',
+            [
+                \App\Http\Controllers\Api\Admin\LegalEntityFacsimileController::class,
+                'destroy',
+            ]
+        )
+            ->whereNumber('entityId')
+            ->where('kind', 'stamp|signature|logo');
 
     });

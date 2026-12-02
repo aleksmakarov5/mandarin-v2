@@ -170,7 +170,6 @@ class DocumentController extends Controller
                 'original',
                 'archive',
                 'generated_docx',
-                'generated_pdf',
             ])
             ->selectRaw('MIN(id) AS id')
             ->groupBy('document_id');
