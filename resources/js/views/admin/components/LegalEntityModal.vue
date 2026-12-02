@@ -78,17 +78,18 @@
                                     <input v-model="form.legal_address" type="text" class="form-control" />
                                 </div>
 
-                                <label>
-                                    Представитель заказчика — в лице
+                                <div class="col-12">
+                                    <label class="form-label small fw-semibold text-muted">
+                                        Представитель юрлица — в лице
+                                    </label>
 
                                     <input v-model="form.in_face" type="text" maxlength="500" class="form-control"
-                                        placeholder="ФИО и основание полномочий, если требуется" />
+                                        placeholder="ФИО и основание полномочий" />
 
-                                    <small class="text-muted">
-                                        Текст подставляется в договор вместо ${in_face}.
-                                        Укажите его в форме, подходящей к предложению договора.
-                                    </small>
-                                </label>
+                                    <div class="form-text">
+                                        Используется в договорах и печатных формах.
+                                    </div>
+                                </div>
 
                                 <div class="col-12 col-md-6">
                                     <label class="form-label small fw-semibold text-muted">
@@ -295,7 +296,7 @@ const initialForm = {
     entity_type: 'organization',
     nds_rate: '',
     income_tax_rate: '',
-    in_face: form.in_face.trim() || null,
+    in_face: '',
 };
 
 const form = reactive({ ...initialForm });
@@ -369,6 +370,8 @@ const handleSubmit = async () => {
     try {
         const payload = {
             ...form,
+
+            in_face: String(form.in_face ?? '').trim() || null,
             nds_rate: normalizeRateForRequest(form.nds_rate),
             income_tax_rate: normalizeRateForRequest(
                 form.income_tax_rate

@@ -178,7 +178,6 @@ class PrintFormGenerationController extends Controller
         if (
             $category === 'closing'
             && $formCode !== null
-            && $formCode !== 'sch'
         ) {
             throw ValidationException::withMessages([
                 'form_code' =>

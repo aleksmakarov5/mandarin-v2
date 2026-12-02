@@ -32,6 +32,7 @@ class StandardPrintFormContextBuilder
 
         $application = $source['application'] ?? [];
         $insurance = $source['insurance'] ?? [];
+        $legal = $source['legal_entity'] ?? [];
         $mrk = $source['mrk'] ?? [];
 
         $placeholders = $this->requisitesBuilder->build($source);
@@ -55,7 +56,7 @@ class StandardPrintFormContextBuilder
                 'vin' => $this->text($application, 'vin'),
 
                 'in_face' => $this->text(
-                    $application,
+                    $legal,
                     'in_face'
                 ),
 

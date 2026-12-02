@@ -89,11 +89,34 @@ class PrintFormContextService
         foreach ($available as $form) {
             $code = (string) $form['code'];
 
-            $context = $this->standardContextBuilder->build(
-                $source,
-                $code,
-                $documentDate
-            );
+            if ($code === 'sch') {
+                $source = $this->invoiceSourceBuilder->build(
+                    $applicationId,
+                    $user
+                );
+
+                $invoiceForms = $this->invoiceContextBuilder->build(
+                    $source,
+                    $documentDate
+                );
+
+                $context = $invoiceForms['sch'] ?? null;
+                $legalEntityId = (int) $source['legal_entity_id'];
+            } else {
+                $prepared = $this->buildSingleForm(
+                    $applicationId,
+                    $user,
+                    $code,
+                    $documentDate
+                );
+
+                $context = $prepared['context'];
+                $legalEntityId = $prepared['legal_entity_id'];
+            }
+
+            if (!is_array($context)) {
+                continue;
+            }
 
             $documents[] = [
                 'code' => $code,
@@ -124,7 +147,7 @@ class PrintFormContextService
         if ($category === 'closing') {
             if (
                 $formCode !== null
-                && $formCode !== 'sch'
+
             ) {
                 throw new RuntimeException(
                     'Для закрывающих документов создаётся комплект счёта.'
@@ -301,5 +324,149 @@ class PrintFormContextService
             'supports_facsimile' =>
                 (bool) $form->supports_facsimile,
         ];
+    }
+    private function handlerFor(string $code): string
+    {
+        return match ($code) {
+            'sch' => 'invoice_bundle',
+
+            'dk',
+            'if',
+            'sogl',
+            'ap',
+            'ap_osmotr',
+            'as' => 'standard',
+
+            'ds',
+            'hda',
+            'rv' => 'standard_rows',
+
+            'pzn',
+            'avr',
+            'upd',
+            'upd_def' => 'financial',
+
+            default => throw new RuntimeException(
+                "Форма {$code} пока не подключена."
+            ),
+        };
+    }
+    private function availableForm(
+        int $applicationId,
+        int $insuranceCompanyId,
+        string $category,
+        string $code
+    ): ?array {
+        $forms = $this->capabilities->forApplication(
+            $applicationId,
+            $insuranceCompanyId
+        );
+
+        return collect($forms)->first(
+            static fn(array $form): bool =>
+                (string) ($form['code'] ?? '') === $code
+                && (string) ($form['category'] ?? '') === $category
+                && ($form['can_generate'] ?? false) === true
+        );
+    }
+
+    private function buildSingleForm(
+        int $applicationId,
+        User $user,
+        string $category,
+        string $code,
+        string $documentDate
+    ): array {
+        $application = Application::query()
+            ->with('insuranceCompany')
+            ->findOrFail($applicationId);
+
+        $insuranceCompanyId = (int) (
+            $application->insuranceCompany?->id
+        );
+
+        if ($insuranceCompanyId <= 0) {
+            throw new RuntimeException(
+                'У дела не назначена страховая компания.'
+            );
+        }
+
+        $form = $this->availableForm(
+            $applicationId,
+            $insuranceCompanyId,
+            (string) $application->document_category,
+            $code
+        );
+
+        /*
+         * Если category в Application отсутствует,
+         * передавайте категорию отдельным параметром.
+         */
+        if (!$form) {
+            $form = collect(
+                $this->capabilities->forApplication(
+                    $applicationId,
+                    $insuranceCompanyId
+                )
+            )->first(
+                    static fn(array $item): bool =>
+                        ($item['code'] ?? null) === $code
+                        && ($item['can_generate'] ?? false) === true
+                );
+        }
+
+        if (!$form) {
+            throw new RuntimeException(
+                "Форма {$code} недоступна для этого дела."
+            );
+        }
+
+        $handler = $this->handlerFor($code);
+
+        if ($handler === 'standard' || $handler === 'standard_rows') {
+            $source = $this->standardSourceBuilder->build(
+                $applicationId,
+                $user
+            );
+
+            $context = $this->standardContextBuilder->build(
+                $source,
+                $code,
+                $documentDate
+            );
+
+            $context['template'] = $this->template($code);
+
+            return [
+                'context' => $context,
+                'legal_entity_id' => (int) $source['legal_entity_id'],
+            ];
+        }
+
+        if ($handler === 'financial') {
+            $source = $this->invoiceSourceBuilder->build(
+                $applicationId,
+                $user
+            );
+
+            $context = app(
+                FinancialPrintFormContextBuilder::class
+            )->build(
+                    $source,
+                    $code,
+                    $documentDate
+                );
+
+            $context['template'] = $this->template($code);
+
+            return [
+                'context' => $context,
+                'legal_entity_id' => (int) $source['legal_entity_id'],
+            ];
+        }
+
+        throw new RuntimeException(
+            "Неизвестный обработчик формы {$code}."
+        );
     }
 }

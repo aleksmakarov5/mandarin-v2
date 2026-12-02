@@ -55,31 +55,31 @@ class GeneratedPrintFormTypesSeeder extends Seeder
             [
                 'code' => 'generated_ap',
                 'name' => 'Акт приёма автомобиля в ремонт',
-                'category' => 'movement',
+                'category' => 'vehicle_movement',
                 'sort_order' => 920,
             ],
             [
                 'code' => 'generated_ap_osmotr',
                 'name' => 'Акт приёма автомобиля на осмотр',
-                'category' => 'movement',
+                'category' => 'vehicle_movement',
                 'sort_order' => 921,
             ],
             [
                 'code' => 'generated_as',
                 'name' => 'Акт сдачи автомобиля',
-                'category' => 'movement',
+                'category' => 'vehicle_movement',
                 'sort_order' => 922,
             ],
             [
                 'code' => 'generated_hda',
                 'name' => 'Акт скрытых повреждений',
-                'category' => 'movement',
+                'category' => 'vehicle_movement',
                 'sort_order' => 923,
             ],
             [
                 'code' => 'generated_rv',
                 'name' => 'Ремонтная ведомость',
-                'category' => 'movement',
+                'category' => 'vehicle_movement',
                 'sort_order' => 924,
             ],
             [

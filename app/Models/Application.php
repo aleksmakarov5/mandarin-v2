@@ -24,7 +24,6 @@ class Application extends Model
         'count_hour_f',
         'app_timer',
         'finance_timer',
-        'in_face',
     ];
 
     protected $casts = [

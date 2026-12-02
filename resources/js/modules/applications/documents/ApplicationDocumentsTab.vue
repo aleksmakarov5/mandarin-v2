@@ -126,6 +126,8 @@ const {
 
 
 const printCapabilitiesLoading = ref(false);
+const createCategories = ref([]);
+const availablePrintForms = ref([]);
 
 const categoryBoard = ref(null);
 const categoryActionBusy = ref(false);
@@ -177,11 +179,17 @@ async function loadPrintCapabilities() {
             ? data.forms
             : [];
 
-        createCategories.value = Object.entries(
-            data?.categories || {}
-        )
-            .filter(([, enabled]) => enabled === true)
-            .map(([category]) => category);
+        createCategories.value = [
+            ...new Set(
+                Object.entries(data?.categories || {})
+                    .filter(([, enabled]) => enabled === true)
+                    .map(([category]) => {
+                        return category === 'movement'
+                            ? 'vehicle_movement'
+                            : category;
+                    })
+            ),
+        ];
     } catch (requestError) {
         if (
             controller.signal.aborted
@@ -527,10 +535,17 @@ function openPrintFormCreate(section) {
         return;
     }
 
-    creatingPrintFormsCategory.value = section.code;
+    /*
+     * Доска документов использует vehicle_movement.
+     * API печатных форм ожидает movement.
+     */
+    creatingPrintFormsCategory.value =
+        section.code === 'vehicle_movement'
+            ? 'movement'
+            : section.code;
+
     creatingPrintForms.value = true;
 }
-
 async function onPrintFormsCreated(payload) {
     if (
         Number(payload.applicationId)

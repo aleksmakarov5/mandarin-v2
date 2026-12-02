@@ -31,6 +31,7 @@ class LegalEntity extends Model
         'income_tax_rate',
         'director_post',
         'entity_type',
+        'in_face',
     ];
 
     /*

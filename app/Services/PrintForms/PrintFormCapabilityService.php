@@ -22,6 +22,15 @@ class PrintFormCapabilityService
         'ap' => 'standard',
         'ap_osmotr' => 'standard',
         'as' => 'standard',
+
+        'ds' => 'standard_rows',
+        'hda' => 'standard_rows',
+        'rv' => 'standard_rows',
+
+        'pzn' => 'financial',
+        'avr' => 'financial',
+        'upd' => 'financial',
+        'upd_def' => 'financial',
     ];
 
     public function forApplication(

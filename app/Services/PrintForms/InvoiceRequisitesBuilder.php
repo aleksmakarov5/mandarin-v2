@@ -28,13 +28,7 @@ class InvoiceRequisitesBuilder
             );
         }
 
-        $entityType = $this->text($legal, 'entity_type');
 
-        if (!in_array($entityType, ['organization', 'ip'], true)) {
-            throw new RuntimeException(
-                'У исполнителя не указан корректный тип организации.'
-            );
-        }
         $entityType = $this->text($legal, 'entity_type');
 
         if (!in_array($entityType, ['organization', 'ip'], true)) {
@@ -124,6 +118,11 @@ class InvoiceRequisitesBuilder
             'ic_address' => $this->text(
                 $insurance,
                 'address'
+            ),
+
+            'in_face' => $this->text(
+                $legal,
+                'in_face'
             ),
 
             /*
