@@ -1,37 +1,70 @@
 {
-  "php_static_parser": {
-    "files": 21,
-    "errors": [],
-    "method": "tree-sitter-php syntax parse, not php -l"
-  },
-  "vue_compiler": {
-    "files": 6,
-    "results": [
-      {
-        "file": "sources/legacy/Gallery.vue",
-        "errors": []
-      },
-      {
-        "file": "sources/legacy/Troubleshootings.vue",
-        "errors": []
-      },
-      {
-        "file": "resources/js/modules/applications/defectation/ActCreateModal.vue",
-        "errors": []
-      },
-      {
-        "file": "resources/js/modules/applications/defectation/SheetEditor.vue",
-        "errors": []
-      },
-      {
-        "file": "resources/js/modules/applications/defectation/ApplicationDefectationTab.vue",
-        "errors": []
-      },
-      {
-        "file": "resources/js/modules/applications/defectation/DefectationPhotoAction.vue",
-        "errors": []
-      }
-    ]
-  },
-  "runtime": "Laravel, database, policies, queue worker and new CRM source are unavailable in this environment; integration tests must run on the project."
+  "scope": "Static syntax, Vue compile, standalone tests only; no live Laravel database or project integration test",
+  "checks": [
+    {
+      "check": "PHP syntax: config/case_chat.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/config/case_chat.php"
+    },
+    {
+      "check": "PHP syntax: routes/case_chat.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/routes/case_chat.php"
+    },
+    {
+      "check": "PHP syntax: app/Providers/CaseChatServiceProvider.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Providers/CaseChatServiceProvider.php"
+    },
+    {
+      "check": "PHP syntax: app/Console/Commands/CaseChatDoctor.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Console/Commands/CaseChatDoctor.php"
+    },
+    {
+      "check": "PHP syntax: app/Http/Controllers/CaseChatController.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Http/Controllers/CaseChatController.php"
+    },
+    {
+      "check": "PHP syntax: app/Services/CaseChat/ProjectAccess.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Services/CaseChat/ProjectAccess.php"
+    },
+    {
+      "check": "PHP syntax: app/Services/CaseChat/DocumentInbox.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Services/CaseChat/DocumentInbox.php"
+    },
+    {
+      "check": "PHP syntax: app/Services/CaseChat/ChatService.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/app/Services/CaseChat/ChatService.php"
+    },
+    {
+      "check": "PHP syntax: database/migrations/2026_12_03_000001_create_case_chat_tables.php",
+      "passed": true,
+      "output": "No syntax errors detected in /home/chad/.run/mandarin-case-chat/database/migrations/2026_12_03_000001_create_case_chat_tables.php"
+    },
+    {
+      "check": "JavaScript syntax: resources/js/case-chat/client.js",
+      "passed": true,
+      "output": ""
+    },
+    {
+      "check": "JavaScript syntax: resources/js/case-chat/index.js",
+      "passed": true,
+      "output": ""
+    },
+    {
+      "check": "Install isolated Vue verification dependencies",
+      "passed": true,
+      "output": "added 23 packages in 890ms"
+    },
+    {
+      "check": "Compile all Vue single-file components",
+      "passed": true,
+      "output": "PASS Vue SFC: CaseChat.vue\nPASS Vue SFC: CaseChatBadge.vue\nPASS Vue SFC: CaseChatHost.vue\nPASS Vue SFC: CaseChatNotifications.vue"
+    }
+  ]
 }

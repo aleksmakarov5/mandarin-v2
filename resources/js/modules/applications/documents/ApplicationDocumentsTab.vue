@@ -11,11 +11,7 @@
                     Документы, печатные формы и комплекты фотографий
                 </small>
             </div>
-            <button v-if="permissions.manage" type="button" class="doc-button" :disabled="loading || !applicationId"
-                title="Скачать таблицу сравнения стоимости запчастей" @click="downloadSparePartsReport">
-                <i class="bi bi-file-earmark-excel me-1"></i>
-                Запчасти Excel
-            </button>
+
 
             <div class="header-actions">
                 <button type="button" class="doc-button" :disabled="loading" @click="loadAll">

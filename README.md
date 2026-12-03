@@ -1,58 +1,64 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# MANDARIN 2.0 — внутренний чат по делу
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Исходный модуль Laravel + Vue 3. Это комплект внедрения в существующий проект, а не автономный сайт и не архив всего проекта. Чат реализован заново, старые `ChatController.php` и `Chat.vue` не перезаписываются. Используется `App\Models\application`, как в предоставленном контроллере дефектовки. Совместимость: PHP 8.0+, Laravel 9–11, Vue 3 с SFC compiler, сессионная авторизация `web`, транзакционная БД. Для Laravel 12 следует отдельно проверить совместимость с вашим приложением.
 
-## About Laravel
+## Важное о границах готовности
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+В доступных исходниках есть старый чат и дефектовка, но нет полного User.php, миграций филиалов/ролей, модели Document, контроллера загрузки документов, layout новой версии и компонента реестра. Поэтому неизвестные поля не объявлены проверенными: привязки собраны в `config/case_chat.php` и `ProjectAccess.php`, а точки frontend-вставки — в `integration/`. Не копируйте пример layout поверх рабочего файла.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Вложения по умолчанию заблокированы, пока не настроен адаптер существующих нераспределённых документов. Это намеренная защита от ситуации, когда сообщение отправлено, а документ в модуле документов потерян. Для запуска ВСЕГО ТЗ обязательно выполните пункты интеграции ниже. Не считайте архив уже внедрённым в вашу БД.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Что реализовано
 
-## Learning Laravel
+Безадресная заметка не создаёт уведомлений и непрочитанных. Адресное сообщение — одному или нескольким; «Всем» разворачивается сервером в список разрешённых участников филиала на момент отправки. Отправитель не включается в «Всем», но может написать себе через выбор адресатов. Сотрудники филиала читают всю переписку; сервис и запчастист — только свои сообщения и сообщения, где являются адресатами. Неизвестная роль не получает доступ.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+Ответ проверяется на доступность исходного сообщения в том же деле. Содержимое недоступной цитаты получателю не раскрывается. Автор берётся из текущей сессии, не из `from`/`user_id` клиента. Вложение доступно только по авторизованному серверному маршруту. Имя файла очищается, путь генерируется сервером, запрещены HTML/SVG/исполняемые файлы. Доступ к скачиванию проверяется так же, как к сообщению.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Каждый адресат получает отдельное системное уведомление в БД; есть компонент центра уведомлений. Обновление — опрос раз в 8 секунд, а не WebSocket; открытый чат обновляется раз в 6 секунд. Это уведомления внутри системы, не браузерный push и не Telegram. Очередь для работы чата не требуется.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+Прочитанность отдельная для каждого адресата и сообщения. Загрузка истории сама по себе ничего не читает. Сообщение отмечается при видимости в открытом чате с активным окном через небольшую задержку. Можно вернуть «не прочитано»; повторное автоматическое чтение блокируется до следующего открытия чата. Счётчики выводятся зелёным кружком. Итог вкладки — сумма по уникальным делам этой вкладки, без двойного счёта.
 
-## Agentic Development
+Модалка выезжает слева, есть mobile full-screen, адаптация высоты, клавиша Escape, удержание фокуса, блокировка прокрутки фона и reduced-motion. Текст выводится через интерполяцию, без `v-html`. Черновик привязан к пользователю и делу; текст/адресаты/ответ сохраняются в sessionStorage, выбранные файлы — в памяти вкладки при переходах внутри SPA. После полной перезагрузки страницы файлы нужно выбрать повторно — это ограничение браузера. Для переходов с полной перезагрузкой нужен отдельный IndexedDB-черновик, его этот пакет не реализует.
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+История — курсорная пагинация по ID, сохранение позиции при добавлении старых сообщений. Повтор POST с тем же UUID не дублирует сообщение. Ошибка отправки сохраняет черновик и файлы. Сохранение сообщения, адресатов, уведомлений и записи документа выполняется в одной транзакции. При ошибке загруженные файлы удаляются.
 
-```bash
-composer require laravel/boost --dev
+## Установка
 
-php artisan boost:install
+1. Сделайте резервную копию БД и текущих файлов. Скопируйте каталоги `app`, `config`, `database`, `resources/js/case-chat`, а `routes/case_chat.php` добавьте как новый файл. Файлы старого чата не удаляются автоматически.
+2. Laravel 9/10: добавьте `App\Providers\CaseChatServiceProvider::class` в providers в config/app.php. Laravel 11: добавьте этот provider в bootstrap/providers.php.
+3. В конец routes/web.php ОДИН раз добавьте:
+
+```php
+require __DIR__.'/case_chat.php';
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Маршруты не добавлять в api.php: здесь используются сессия, middleware web, auth и CSRF. В базовом Blade-шаблоне должен быть `<meta name="csrf-token" content="{{ csrf_token() }}">`.
 
-## Contributing
+4. Проверьте точное имя модели дела, колонки филиала дела/пользователя и значения ролей в config/case_chat.php. Строковые роли в конфиге — начальные примеры, НЕ сведения о вашей БД. Для ролей в отдельной таблице или many-to-many филиалов замените ProjectAccess и укажите класс в access_adapter. Если сервису разрешены не все дела филиала, одновременно сузьте `application()`, `scopeApplications()` и список адресатов. Один лишь frontend-фильтр не является контролем доступа.
+5. Настройте `documents.model`, все `documents.fields`, `documents.defaults` и значение нераспределённой категории. Если у модели другие обязательные поля или нужны события вашего загрузчика — наследуйте DocumentInbox, переопределите `assertReady()/register()` и задайте document_adapter. После настройки установите documents.enabled=true. register должен вернуть ID записи существующего модуля документов и работать в той же транзакционной БД. Файл уже сохранён в private disk, повторно не копируйте его. Убедитесь, что существующий модуль документов умеет скачать private-файл с проверкой доступа; если он работает только с публичными путями, адаптируйте его до включения вложений.
+6. Выполните:
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```sh
+php artisan optimize:clear
+php artisan migrate
+php artisan case-chat:doctor
+```
 
-## Code of Conduct
+7. В постоянный layout добавьте `CaseChatHost` и `CaseChatNotifications` (integration/Layout.example.vue). В меню дела — кнопку из integration/CaseMenu.example.vue. Не размещайте второй Host и прямой CaseChat одновременно: единый Host обеспечивает открытие из уведомлений и реестра. Существующее меню и RouterView не заменять.
+8. В строку реестра и кнопки вкладок добавьте CaseChatBadge по integration/Registry.example.vue. Для вкладки передавайте все относящиеся к ней ID, а не только ID видимой страницы. Если реестр отдаёт только текущую страницу, добавьте выдачу полного набора ID вкладки или серверную агрегацию на стороне существующего реестра с его точными фильтрами. Схемы статусов вкладок в предоставленных файлах нет, выдуманная привязка к «запросам/направлениям» не добавлялась.
+9. Соберите штатной командой проекта (`npm run build`, либо `npm run production` для Mix). Пакет не меняет package.json. Vue 2 не поддерживает Teleport: нужен Vue 3 или отдельная адаптация компонента.
+10. Пройдите TESTING.md на тестовой БД. Только затем переключайте старую кнопку на новый Host. Отключите старые POST-маршруты отправки/чтения/удаления чата, чтобы нельзя было обойти новую ACL через старый контроллер.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Миграции и старые данные
 
-## Security Vulnerabilities
+Создаются только case_chat_* таблицы. Старые chats/chat_recs/status_chats/notifies НЕ удаляются, чтобы не уничтожить чужие уведомления и данные. Импорт старой истории не выполнен: старые read-флаги по делу нельзя достоверно превратить в прочитанность каждого сообщения. Очистку старых таблиц делайте отдельной согласованной миграцией после резервной копии.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## API
 
-## License
+База `/case-chat`, все запросы требуют авторизации. GET summary отдаёт by_case и total для текущего пользователя. GET notifications — последние непрочитанные уведомления. GET applications/{id}/context — только доступные адресаты. GET messages поддерживает before либо after, максимум 50 записей. GET messages/{id} проверяет доступ. POST messages принимает multipart body/audience/recipient_ids[]/reply_to_id/files[]/client_token. POST read принимает message_ids[]; POST messages/{id}/unread возвращает счётчик. GET attachments/{id} выдаёт приватное скачивание.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Не считайте клиентский message_ids доказательством видимости: сервер проверяет доступ/адресата, но факт показа определяется интерфейсом. Пометка unread разрешена адресату; чужие сообщения без адресации не создают искусственных счётчиков.
+
+## Проверки архива
+
+VALIDATION.txt содержит фактические результаты проверки синтаксиса PHP, компиляции Vue SFC и тестов чистых frontend-функций. Полный Laravel Feature test и работа с вашей БД не выполнялись: bootstrap проекта, зависимости и реальная схема отсутствуют. TESTING.md — сценарии обязательной сквозной приёмки, а не утверждение об их прохождении.
