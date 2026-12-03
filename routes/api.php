@@ -585,6 +585,14 @@ Route::middleware('auth:sanctum')->group(function () {
         ]
     )
         ->whereNumber('applicationId');
+
+    Route::get(
+        'applications/{applicationId}/spare-parts-report',
+        [
+            \App\Http\Controllers\Api\SparePartsReportController::class,
+            'download',
+        ]
+    )->whereNumber('applicationId');
     // Эндпоинт опций справочника работ для сметы
 
 });

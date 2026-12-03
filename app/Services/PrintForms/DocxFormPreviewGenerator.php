@@ -39,6 +39,15 @@ class DocxFormPreviewGenerator
             'ap',
             'ap_osmotr',
             'as',
+
+            'pzn',
+            'avr',
+            'upd',
+            'upd_def',
+            'ds',
+            'hda',
+            'pzn',
+            'rv',
         ];
 
         if (!in_array($formCode, $supportedForms, true)) {
@@ -203,6 +212,38 @@ class DocxFormPreviewGenerator
                 );
             }
 
+            /*
+             * Выделение строк выполняется после сохранения DOCX,
+             * но перед финализацией факсимиле.
+             */
+            $boldRowTokens = $context['bold_row_tokens'] ?? [];
+
+            if (!is_array($boldRowTokens)) {
+                throw new RuntimeException(
+                    'Некорректные параметры выделения строк.'
+                );
+            }
+
+            if ($boldRowTokens !== []) {
+                $unstyledPath = $outputPath;
+
+                $outputPath = app(
+                    DocxRowEmphasisApplier::class
+                )->apply(
+                        $unstyledPath,
+                        $boldRowTokens
+                    );
+
+                if (
+                    $outputPath !== $unstyledPath
+                    && !@unlink($unstyledPath)
+                ) {
+                    report(new RuntimeException(
+                        'Не удалось удалить промежуточный DOCX: '
+                        . $unstyledPath
+                    ));
+                }
+            }
             $originalPath = $outputPath;
 
             $outputPath = $this->facsimileApplier->finalize(
@@ -242,6 +283,91 @@ class DocxFormPreviewGenerator
         array $context,
         string $formCode
     ): void {
+        /*
+         * Стандартные таблицы:
+         *
+         * ds:
+         *   id_sp → id_sp, SparePart
+         *   num   → num, Work
+         *
+         * hda:
+         *   id_row → id_row, PartName, Work
+         *
+         * pzn:
+         *   SparePart → строки запчастей
+         *   work_name → строки работ
+         */
+        $standardTables = $context['rows'] ?? [];
+
+        if (!is_array($standardTables)) {
+            throw new RuntimeException(
+                "Некорректное описание таблиц формы {$formCode}."
+            );
+        }
+
+        $requiredAnchors = match ($formCode) {
+            'ds', 'rv' => ['id_sp', 'num'],
+            'hda' => ['id_row'],
+            'pzn' => ['SparePart', 'work_name'],
+            default => [],
+        };
+
+        if ($standardTables !== [] || $requiredAnchors !== []) {
+            $definedAnchors = [];
+
+            foreach ($standardTables as $table) {
+                if (
+                    !is_array($table)
+                    || !is_string($table['anchor'] ?? null)
+                    || trim($table['anchor']) === ''
+                    || !is_array($table['rows'] ?? null)
+                ) {
+                    throw new RuntimeException(
+                        "Некорректная таблица формы {$formCode}."
+                    );
+                }
+
+                $anchor = $table['anchor'];
+
+                if (in_array($anchor, $definedAnchors, true)) {
+                    throw new RuntimeException(
+                        "В контексте {$formCode} повторяется "
+                        . "таблица {$anchor}."
+                    );
+                }
+
+                $definedAnchors[] = $anchor;
+            }
+
+            foreach ($requiredAnchors as $anchor) {
+                if (!in_array($anchor, $definedAnchors, true)) {
+                    throw new RuntimeException(
+                        "Для формы {$formCode} не подготовлена "
+                        . "таблица {$anchor}."
+                    );
+                }
+            }
+
+            foreach ($standardTables as $table) {
+                $this->fillOneTable(
+                    processor: $processor,
+                    formCode: $formCode,
+                    anchor: $table['anchor'],
+                    rows: $table['rows']
+                );
+            }
+
+            /*
+             * Эти таблицы уже обработаны.
+             * Повторно через details их не заполняем.
+             */
+            return;
+        }
+
+        /*
+         * Существующий формат таблиц счётного комплекта.
+         * Сохраняем совместимость с zn.
+         */
         $variables = $processor->getVariables();
 
         $tables = [
@@ -275,7 +401,7 @@ class DocxFormPreviewGenerator
         foreach ($tables as $anchor => $key) {
             $hasAnchor = in_array(
                 $anchor,
-                $variables,
+                $processor->getVariables(),
                 true
             );
 
@@ -293,18 +419,92 @@ class DocxFormPreviewGenerator
 
             if (!is_array($rows)) {
                 throw new RuntimeException(
-                    "Не подготовлены строки {$key}."
+                    "Не подготовлены строки {$key} "
+                    . "для формы {$formCode}."
                 );
             }
 
-            if ($rows === []) {
-                $processor->cloneRow($anchor, 0);
-            } else {
-                $processor->cloneRowAndSetValues(
-                    $anchor,
-                    $rows
+            $this->fillOneTable(
+                processor: $processor,
+                formCode: $formCode,
+                anchor: $anchor,
+                rows: $rows
+            );
+        }
+    }
+    private function fillOneTable(
+        TemplateProcessor $processor,
+        string $formCode,
+        string $anchor,
+        array $rows
+    ): void {
+        if (
+            !in_array(
+                $anchor,
+                $processor->getVariables(),
+                true
+            )
+        ) {
+            throw new RuntimeException(
+                "В шаблоне {$formCode} отсутствует "
+                . "якорь таблицы {$anchor}."
+            );
+        }
+
+        /*
+         * Удаляем всю строку-макет вместе с её маркерами.
+         * Очистить только якорь недостаточно.
+         */
+        if ($rows === []) {
+            $processor->cloneRow($anchor, 0);
+
+            return;
+        }
+
+        $preparedRows = [];
+
+        foreach (array_values($rows) as $index => $row) {
+            if (!is_array($row)) {
+                throw new RuntimeException(
+                    "Некорректная строка таблицы {$anchor} "
+                    . "формы {$formCode}."
                 );
             }
+
+            if (!array_key_exists($anchor, $row)) {
+                throw new RuntimeException(
+                    'В строке '
+                    . ($index + 1)
+                    . " таблицы {$anchor} отсутствует "
+                    . "значение якоря."
+                );
+            }
+
+            $prepared = [];
+
+            foreach ($row as $marker => $value) {
+                if (
+                    !is_string($marker)
+                    || $marker === ''
+                    || (!is_scalar($value) && $value !== null)
+                ) {
+                    throw new RuntimeException(
+                        "Некорректное значение строки "
+                        . "в таблице {$anchor} формы {$formCode}."
+                    );
+                }
+
+                $prepared[$marker] = $value === null
+                    ? ''
+                    : (string) $value;
+            }
+
+            $preparedRows[] = $prepared;
         }
+
+        $processor->cloneRowAndSetValues(
+            $anchor,
+            $preparedRows
+        );
     }
 }

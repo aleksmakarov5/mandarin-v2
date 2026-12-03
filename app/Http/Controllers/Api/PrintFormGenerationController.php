@@ -158,6 +158,12 @@ class PrintFormGenerationController extends Controller
                 'sometimes',
                 'boolean',
             ],
+            'form_code' => [
+                'nullable',
+                'string',
+                'max:64',
+                'regex:/^[a-z][a-z0-9_]*$/D',
+            ],
         ]);
 
         $category = $data['category'] ?? 'closing';
@@ -175,15 +181,7 @@ class PrintFormGenerationController extends Controller
          * создаётся весь связанный комплект sch + zn
          * и, при наличии дефектовки, sch_def.
          */
-        if (
-            $category === 'closing'
-            && $formCode !== null
-        ) {
-            throw ValidationException::withMessages([
-                'form_code' =>
-                    'Для закрывающих документов создаётся комплект счёта.',
-            ]);
-        }
+
 
         /*
          * Для client и movement форма должна быть выбрана явно.
@@ -373,6 +371,17 @@ class PrintFormGenerationController extends Controller
                     );
 
                     return $existing;
+                }
+
+                if (
+                    $formCode === 'closing_package'
+                    && $category !== 'closing'
+                ) {
+                    throw ValidationException::withMessages([
+                        'form_code' =>
+                            'Полный пакет доступен только '
+                            . 'в закрывающих документах.',
+                    ]);
                 }
 
                 return PrintFormGeneration::create([

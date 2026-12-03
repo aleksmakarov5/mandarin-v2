@@ -23,20 +23,20 @@
                             :disabled="busy || loading" title="Переименовать документ"
                             @click="emit('rename', selectedItems[0])">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
-                            <span>Переименовать</span>
+                            <span></span>
                         </button>
                         <button v-if="manage" type="button" class="category-button category-button-move"
                             :disabled="busy || loading" title="Изменить категорию и тип"
                             @click="emit('change-category', selectedItems[0])">
                             <i class="bi bi-folder-symlink" aria-hidden="true"></i>
-                            <span>Изменить категорию</span>
+                            <span></span>
                         </button>
 
                         <button type="button" class="category-button category-button-download"
                             :disabled="busy || loading" title="Скачать документ или фотоархив"
                             @click="emit('download', selectedItems[0])">
                             <i class="bi bi-download" aria-hidden="true"></i>
-                            <span>Скачать</span>
+                            <span></span>
                         </button>
                     </template>
 
@@ -44,7 +44,7 @@
                         :disabled="busy || loading" title="Удалить выбранные документы"
                         @click="emit('delete-selected', [...selectedItems])">
                         <i class="bi bi-trash3" aria-hidden="true"></i>
-                        <span>Удалить</span>
+                        <span></span>
                     </button>
                 </div>
 

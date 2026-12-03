@@ -28,29 +28,17 @@
                             <input v-model="documentDate" type="date" :disabled="busy" required />
                         </label>
 
-                        <label v-if="category !== 'closing'">
-                            Форма *
+                        <label v-if="selectableDocuments.length > 1">
+                            {{ category === 'closing'
+                                ? 'Закрывающая форма *'
+                                : 'Форма *'
+                            }}
 
-                            <select v-model="selectedFormCode" :disabled="busy || optionsLoading || !documents.length"
-                                required>
-                                <option value="" disabled>
-                                    Выберите форму
-                                </option>
-
-                                <option v-for="item in documents" :key="item.code" :value="item.code"
-                                    :class="{ 'selected-document': item.code === selectedFormCode }">
+                            <select v-model="selectedFormCode" :disabled="busy || optionsLoading" required>
+                                <option v-for="item in selectableDocuments" :key="item.code" :value="item.code">
                                     {{ item.title }}
                                 </option>
                             </select>
-                        </label>
-
-                        <label class="check-row">
-                            <input v-model="withLogo" type="checkbox" :disabled="busy
-                                || optionsLoading
-                                || !logoAvailable
-                                " />
-
-                            <span>Добавить логотип организации</span>
                         </label>
 
                         <p v-if="optionsReady && !logoAvailable" class="hint">
@@ -73,18 +61,33 @@
                             Подготовка списка документов…
                         </div>
 
-                        <div v-else-if="optionsReady" class="documents-panel">
+                        <div v-else-if="
+                            optionsReady
+                            && selectedFormCode
+                            && plannedDocuments.length
+                        " class="documents-panel">
                             <strong>Будут созданы</strong>
 
                             <ul>
-                                <li v-for="item in documents" :key="item.code">
+                                <li v-for="item in plannedDocuments" :key="item.code">
                                     {{ item.title }}
                                 </li>
                             </ul>
 
-                            <small>
-                                Состав и данные повторно проверяются
-                                на сервере при создании.
+                            <p v-if="category === 'closing'" class="hint">
+                                «Создать весь пакет» формирует счёт, заказ-наряд,
+                                акт выполненных работ и УПД ремонта.
+                                Документы дефектовки включаются при наличии
+                                согласованной суммы. ПЗН не включается.
+                            </p>
+
+                            <small v-if="selectedFormCode === 'sch'">
+                                Счёт создаётся вместе с заказ-нарядом
+                                и счётом дефектовки при наличии согласованной дефектовки.
+                            </small>
+
+                            <small v-else>
+                                Будет создан выбранный документ.
                             </small>
                         </div>
                     </template>
@@ -120,7 +123,16 @@
                     <button type="button" :disabled="busy" @click="close">
                         {{ status === 'completed' ? 'Закрыть' : 'Отмена' }}
                     </button>
-
+                    <button v-if="
+                        category === 'closing'
+                        && !snapshot
+                    " type="button" class="primary" :disabled="busy
+                        || optionsLoading
+                        || !optionsReady
+                        || !selectableDocuments.some(item => item.code === 'sch')
+                        " title="Счёт, заказ-наряд, акт и УПД. Без ПЗН." @click="start('closing_package')">
+                        Создать весь пакет
+                    </button>
                     <button v-if="status === 'failed'" type="button" class="primary" :disabled="busy"
                         @click="newAttempt">
                         Новая попытка
@@ -139,13 +151,13 @@
                                 )
                             )
                         )
-                        " @click="start">
+                        " @click="start()">
                         {{
                             busy
                                 ? 'Выполняется…'
                                 : snapshot
                                     ? 'Проверить / повторить запрос'
-                                    : 'Создать'
+                                    : 'Создать выбранный'
                         }}
                     </button>
                 </footer>
@@ -198,6 +210,44 @@ const withLogo = ref(false);
 const withFacsimile = ref(false);
 const selectedFormCode = ref('');
 
+const selectableDocuments = computed(() => {
+    /*
+     * zn и sch_def не являются самостоятельными формами
+     * для выбора пользователя. Они создаются вместе со sch.
+     */
+    return documents.value.filter(item => {
+        return !['zn', 'sch_def'].includes(item.code);
+    });
+});
+
+const plannedDocuments = computed(() => {
+    if (!selectedFormCode.value) {
+        return [];
+    }
+
+    /*
+     * sch создаётся комплектом.
+     */
+    if (selectedFormCode.value === 'sch') {
+        return documents.value.filter(item => {
+            return ['sch', 'zn', 'sch_def'].includes(item.code);
+        });
+    }
+
+    /*
+     * Остальные формы создаются по одной.
+     */
+    return documents.value.filter(item => {
+        return item.code === selectedFormCode.value;
+    });
+});
+
+const selectedDocument = computed(() => {
+    return selectableDocuments.value.find(item => {
+        return item.code === selectedFormCode.value;
+    }) || null;
+});
+
 const documents = ref([]);
 const logoAvailable = ref(false);
 const optionsLoading = ref(false);
@@ -243,6 +293,19 @@ function message(err) {
         || err.message
         || 'Не удалось выполнить запрос.';
 }
+
+watch(
+    () => props.category,
+    () => {
+        selectedFormCode.value = '';
+        documents.value = [];
+        optionsReady.value = false;
+        snapshot.value = null;
+        generationId.value = null;
+        status.value = '';
+        error.value = '';
+    }
+);
 
 function remember() {
     try {
@@ -308,15 +371,30 @@ function restore() {
             return false;
         }
 
-        selectedFormCode.value = savedFormCode || '';
+        selectedFormCode.value = savedFormCode
+            || (
+                savedCategory === 'closing'
+                    ? 'sch'
+                    : ''
+            );
+
+        if (
+            !selectedFormCode.value
+            || !selectableDocuments.value.some(item => {
+                return item.code === selectedFormCode.value;
+            })
+        ) {
+            error.value = 'Выберите печатную форму.';
+            return;
+        }
 
         snapshot.value = {
-            request_key: request.request_key,
-            document_date: request.document_date,
-            category: savedCategory,
-            form_code: savedFormCode,
-            with_logo: request.with_logo,
-            with_facsimile: request.with_facsimile,
+            request_key: documentRequestKey(),
+            document_date: documentDate.value,
+            category: props.category,
+            form_code: selectedFormCode.value,
+            with_logo: withLogo.value,
+            with_facsimile: withFacsimile.value,
         };
 
         const id = Number(saved.generationId);
@@ -364,17 +442,26 @@ async function loadOptions() {
             throw new Error('Некорректный ответ параметров печати.');
         }
 
-        documents.value = data.documents;
-        if (props.category === 'closing') {
-            selectedFormCode.value = '';
-        } else {
-            const availableCodes = new Set(
-                documents.value.map(item => item.code)
-            );
+        documents.value = Array.isArray(data.documents)
+            ? data.documents
+            : [];
 
-            if (!availableCodes.has(selectedFormCode.value)) {
+        const availableCodes = new Set(
+            selectableDocuments.value.map(item => item.code)
+        );
+
+        if (!availableCodes.has(selectedFormCode.value)) {
+            /*
+             * Для closing по умолчанию выбираем основной комплект sch.
+             */
+            if (
+                props.category === 'closing'
+                && availableCodes.has('sch')
+            ) {
+                selectedFormCode.value = 'sch';
+            } else {
                 selectedFormCode.value =
-                    documents.value[0]?.code || '';
+                    selectableDocuments.value[0]?.code || '';
             }
         }
         logoAvailable.value = data.logo_available === true;
@@ -449,24 +536,50 @@ function applyOperation(data) {
     return false;
 }
 
-async function start() {
-    if (busy.value || disposed) return;
+async function start(requestedCode = null) {
+    if (busy.value || disposed) {
+        return;
+    }
 
     if (!snapshot.value) {
         if (
             !optionsReady.value
-            || !documents.value.length
-            || (
-                props.category !== 'closing'
-                && !selectedFormCode.value
-            )
+            || optionsLoading.value
+            || !selectableDocuments.value.length
         ) {
             return;
         }
 
-        if (
-            props.category !== 'closing'
-            && !selectedFormCode.value
+        const code = typeof requestedCode === 'string'
+            ? requestedCode
+            : selectedFormCode.value;
+
+        const isPackage = code === 'closing_package';
+
+        if (isPackage) {
+            if (
+                props.category !== 'closing'
+                || !selectableDocuments.value.some(item => {
+                    return item.code === 'sch';
+                })
+            ) {
+                error.value =
+                    'Полный пакет недоступен для этого дела.';
+                return;
+            }
+
+            if (!window.confirm(
+                'Создать весь пакет закрывающих документов '
+                + 'без ПЗН? Документы дефектовки будут включены '
+                + 'при наличии согласованной суммы.'
+            )) {
+                return;
+            }
+        } else if (
+            !code
+            || !selectableDocuments.value.some(item => {
+                return item.code === code;
+            })
         ) {
             error.value = 'Выберите печатную форму.';
             return;
@@ -476,70 +589,92 @@ async function start() {
             request_key: documentRequestKey(),
             document_date: documentDate.value,
             category: props.category,
-            form_code: props.category === 'closing'
-                ? null
-                : selectedFormCode.value,
+            form_code: code,
             with_logo: withLogo.value,
             with_facsimile: withFacsimile.value,
         };
 
         generationId.value = null;
+        status.value = 'pending';
+
         remember();
     }
+
 
     busy.value = true;
     error.value = '';
 
     const controller = new AbortController();
+
     runController = controller;
 
     try {
         if (!generationId.value) {
             const response = await axios.post(
-                `/api/applications/${props.applicationId}/print-form-generations`,
+                `/api/applications/${props.applicationId}`
+                + `/print-form-generations`,
                 snapshot.value,
-                { signal: controller.signal }
+                {
+                    signal: controller.signal,
+                }
             );
 
-            if (disposed) return;
-            if (applyOperation(response.data?.data)) return;
+            if (disposed) {
+                return;
+            }
+
+            if (applyOperation(response.data?.data)) {
+                return;
+            }
         }
 
         /*
-         * Только последовательный опрос:
-         * новый запрос после завершения предыдущего.
+         * Последовательный опрос одной и той же операции.
          */
         for (let attempt = 0; attempt < 600; attempt += 1) {
-            if (disposed) return;
+            if (disposed) {
+                return;
+            }
 
             const response = await axios.get(
                 `/api/applications/${props.applicationId}`
                 + `/print-form-generations/${generationId.value}`,
-                { signal: controller.signal }
+                {
+                    signal: controller.signal,
+                }
             );
 
-            if (disposed) return;
-            if (applyOperation(response.data?.data)) return;
+            if (disposed) {
+                return;
+            }
+
+            if (applyOperation(response.data?.data)) {
+                return;
+            }
 
             await pause();
         }
 
         error.value =
             'Ожидание занимает больше времени. '
-            + 'Нажмите проверку состояния позднее. '
+            + 'Проверьте состояние операции позднее. '
             + 'Новый комплект создан не будет.';
-    } catch (err) {
-        if (disposed || controller.signal.aborted) return;
+    } catch (requestError) {
+        if (
+            disposed
+            || controller.signal.aborted
+        ) {
+            return;
+        }
 
-        error.value = message(err);
-
-        /*
-         * Не меняем UUID при сетевой ошибке:
-         * сервер мог уже принять запрос.
-         */
+        error.value = message(requestError);
     } finally {
         if (!disposed) {
             busy.value = false;
+        }
+
+        if (runController === controller) {
+            runController = null;
         }
     }
 }
@@ -838,5 +973,20 @@ select:disabled {
 .selected-document {
     color: #0369a1;
     font-weight: 700;
+}
+
+select {
+    min-height: 38px;
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    background: #ffffff;
+    color: #334155;
+    font: inherit;
+}
+
+select:disabled {
+    background: #f8fafc;
+    color: #94a3b8;
 }
 </style>

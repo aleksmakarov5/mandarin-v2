@@ -149,6 +149,13 @@ class StandardPrintFormSourceBuilder
                 ->all(),
 
             'troubleshooting' => $troubleshooting,
+            'planned_works' => DB::table('plan_works')
+                ->where('application_id', $application->id)
+                ->where('approval_status', 'approved')
+                ->orderBy('id')
+                ->get()
+                ->map(fn($row): array => (array) $row)
+                ->all(),
 
             'mrk' => $mrk
                 ? [

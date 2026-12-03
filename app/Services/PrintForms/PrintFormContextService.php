@@ -15,6 +15,7 @@ class PrintFormContextService
         private InvoiceFormContextBuilder $invoiceContextBuilder,
         private StandardPrintFormSourceBuilder $standardSourceBuilder,
         private StandardPrintFormContextBuilder $standardContextBuilder,
+        private FinancialPrintFormContextBuilder $financialContextBuilder,
         private PrintFormCapabilityService $capabilities
     ) {
     }
@@ -51,72 +52,22 @@ class PrintFormContextService
             ];
         }
 
-        /*
-         * closing — это связанный комплект:
-         * sch + zn + sch_def при наличии дефектовки.
-         */
-        if ($category === 'closing') {
-            $source = $this->invoiceSourceBuilder->build(
-                $applicationId,
-                $user
-            );
-
-            $forms = $this->invoiceContextBuilder->build(
-                $source,
-                $documentDate
-            );
-
-            return [
-                'documents' => $this->titles(
-                    $forms,
-                    $documentDate
-                ),
-
-                'legal_entity_id' =>
-                    (int) $source['legal_entity_id'],
-
-                'available_forms' => $available,
-            ];
-        }
-
-        $source = $this->standardSourceBuilder->build(
-            $applicationId,
-            $user
-        );
-
         $documents = [];
+        $legalEntityId = null;
 
         foreach ($available as $form) {
             $code = (string) $form['code'];
 
-            if ($code === 'sch') {
-                $source = $this->invoiceSourceBuilder->build(
-                    $applicationId,
-                    $user
-                );
+            $prepared = $this->buildSingleForm(
+                applicationId: $applicationId,
+                user: $user,
+                category: $category,
+                code: $code,
+                documentDate: $documentDate
+            );
 
-                $invoiceForms = $this->invoiceContextBuilder->build(
-                    $source,
-                    $documentDate
-                );
-
-                $context = $invoiceForms['sch'] ?? null;
-                $legalEntityId = (int) $source['legal_entity_id'];
-            } else {
-                $prepared = $this->buildSingleForm(
-                    $applicationId,
-                    $user,
-                    $code,
-                    $documentDate
-                );
-
-                $context = $prepared['context'];
-                $legalEntityId = $prepared['legal_entity_id'];
-            }
-
-            if (!is_array($context)) {
-                continue;
-            }
+            $context = $prepared['context'];
+            $legalEntityId = (int) $prepared['legal_entity_id'];
 
             $documents[] = [
                 'code' => $code,
@@ -130,9 +81,7 @@ class PrintFormContextService
 
         return [
             'documents' => $documents,
-            'legal_entity_id' =>
-                (int) $source['legal_entity_id'],
-
+            'legal_entity_id' => $legalEntityId,
             'available_forms' => $available,
         ];
     }
@@ -144,16 +93,28 @@ class PrintFormContextService
         ?string $formCode,
         string $documentDate
     ): array {
-        if ($category === 'closing') {
-            if (
-                $formCode !== null
-
-            ) {
-                throw new RuntimeException(
-                    'Для закрывающих документов создаётся комплект счёта.'
-                );
-            }
-
+        /*
+         * Старый сценарий:
+         * пустой form_code или sch создают комплект
+         * sch + zn + sch_def.
+         */
+        if (
+            $category === 'closing'
+            && $formCode === 'closing_package'
+        ) {
+            return $this->buildClosingPackage(
+                applicationId: $applicationId,
+                user: $user,
+                documentDate: $documentDate
+            );
+        }
+        if (
+            $category === 'closing'
+            && (
+                $formCode === null
+                || $formCode === ''
+            )
+        ) {
             $source = $this->invoiceSourceBuilder->build(
                 $applicationId,
                 $user
@@ -166,8 +127,7 @@ class PrintFormContextService
 
             return [
                 'forms' => $forms,
-                'legal_entity_id' =>
-                    (int) $source['legal_entity_id'],
+                'legal_entity_id' => (int) $source['legal_entity_id'],
             ];
         }
 
@@ -180,60 +140,25 @@ class PrintFormContextService
             );
         }
 
-        $application = Application::query()
-            ->with('insuranceCompany')
-            ->findOrFail($applicationId);
-
-        $insuranceCompanyId = $application->insuranceCompany?->id;
-
-        if (!$insuranceCompanyId) {
-            throw new RuntimeException(
-                'У дела не назначена страховая компания.'
-            );
-        }
-
-        $available = $this->availableForms(
-            $applicationId,
-            (int) $insuranceCompanyId,
-            $category
-        );
-
-        $form = collect($available)->first(
-            static fn(array $item): bool =>
-                (string) $item['code'] === $formCode
-        );
-
-        if (!$form) {
-            throw new RuntimeException(
-                'Форма недоступна для этого дела.'
-            );
-        }
-
-        $source = $this->standardSourceBuilder->build(
-            $applicationId,
-            $user
-        );
-
-        $context = $this->standardContextBuilder->build(
-            $source,
-            $formCode,
-            $documentDate
-        );
-
         /*
-         * Генератор использует template из контекста
-         * для фиксации версии шаблона.
+         * Все самостоятельные формы, включая pzn, avr,
+         * upd и upd_def, проходят единый buildSingleForm().
+         * Там проверяются категория, разрешение СК,
+         * активный шаблон и обработчик.
          */
-        $context['template'] = $this->template(
-            $formCode
+        $prepared = $this->buildSingleForm(
+            applicationId: $applicationId,
+            user: $user,
+            category: $category,
+            code: $formCode,
+            documentDate: $documentDate
         );
 
         return [
             'forms' => [
-                $formCode => $context,
+                $formCode => $prepared['context'],
             ],
-            'legal_entity_id' =>
-                (int) $source['legal_entity_id'],
+            'legal_entity_id' => (int) $prepared['legal_entity_id'],
         ];
     }
 
@@ -391,29 +316,17 @@ class PrintFormContextService
             );
         }
 
-        $form = $this->availableForm(
-            $applicationId,
-            $insuranceCompanyId,
-            (string) $application->document_category,
-            $code
-        );
-
         /*
-         * Если category в Application отсутствует,
-         * передавайте категорию отдельным параметром.
+         * Важно: используется переданный $category.
+         * Не обращаемся к несуществующему
+         * $application->document_category.
          */
-        if (!$form) {
-            $form = collect(
-                $this->capabilities->forApplication(
-                    $applicationId,
-                    $insuranceCompanyId
-                )
-            )->first(
-                    static fn(array $item): bool =>
-                        ($item['code'] ?? null) === $code
-                        && ($item['can_generate'] ?? false) === true
-                );
-        }
+        $form = $this->availableForm(
+            applicationId: $applicationId,
+            insuranceCompanyId: $insuranceCompanyId,
+            category: $category,
+            code: $code
+        );
 
         if (!$form) {
             throw new RuntimeException(
@@ -423,7 +336,36 @@ class PrintFormContextService
 
         $handler = $this->handlerFor($code);
 
-        if ($handler === 'standard' || $handler === 'standard_rows') {
+        if ($handler === 'invoice_bundle') {
+            $source = $this->invoiceSourceBuilder->build(
+                $applicationId,
+                $user
+            );
+
+            $invoiceForms = $this->invoiceContextBuilder->build(
+                $source,
+                $documentDate
+            );
+
+            $context = $invoiceForms[$code] ?? null;
+
+            if (!is_array($context)) {
+                throw new RuntimeException(
+                    "В счётном контексте отсутствует форма {$code}."
+                );
+            }
+
+            return [
+                'context' => $context,
+                'legal_entity_id' =>
+                    (int) $source['legal_entity_id'],
+            ];
+        }
+
+        if (
+            $handler === 'standard'
+            || $handler === 'standard_rows'
+        ) {
             $source = $this->standardSourceBuilder->build(
                 $applicationId,
                 $user
@@ -439,7 +381,8 @@ class PrintFormContextService
 
             return [
                 'context' => $context,
-                'legal_entity_id' => (int) $source['legal_entity_id'],
+                'legal_entity_id' =>
+                    (int) ($source['legal_entity_id'] ?? 0),
             ];
         }
 
@@ -449,24 +392,159 @@ class PrintFormContextService
                 $user
             );
 
-            $context = app(
-                FinancialPrintFormContextBuilder::class
-            )->build(
-                    $source,
-                    $code,
-                    $documentDate
-                );
+            $context = $this->financialContextBuilder->build(
+                $source,
+                $code,
+                $documentDate
+            );
 
             $context['template'] = $this->template($code);
 
             return [
                 'context' => $context,
-                'legal_entity_id' => (int) $source['legal_entity_id'],
+                'legal_entity_id' =>
+                    (int) $source['legal_entity_id'],
             ];
         }
 
         throw new RuntimeException(
             "Неизвестный обработчик формы {$code}."
         );
+    }
+
+    private function buildClosingPackage(
+        int $applicationId,
+        User $user,
+        string $documentDate
+    ): array {
+        /*
+         * Один общий источник данных для всего пакета.
+         * Здесь также выполняются проверки доступа,
+         * предусмотренные InvoiceSourceBuilder.
+         */
+        $source = $this->invoiceSourceBuilder->build(
+            $applicationId,
+            $user
+        );
+
+        $insuranceCompanyId = (int) (
+            $source['insurance_company_id'] ?? 0
+        );
+
+        $legalEntityId = (int) (
+            $source['legal_entity_id'] ?? 0
+        );
+
+        if ($insuranceCompanyId <= 0 || $legalEntityId <= 0) {
+            throw new RuntimeException(
+                'Не определена страховая компания '
+                . 'или юридическое лицо пакета.'
+            );
+        }
+
+        $availableCodes = array_column(
+            $this->availableForms(
+                $applicationId,
+                $insuranceCompanyId,
+                'closing'
+            ),
+            'code'
+        );
+
+        if (!in_array('sch', $availableCodes, true)) {
+            throw new RuntimeException(
+                'Нельзя создать пакет: форма sch недоступна '
+                . 'для этого дела.'
+            );
+        }
+
+        /*
+         * Напрямую вызываем проверенный сборщик комплекта:
+         * sch + zn + sch_def при положительной дефектовке.
+         *
+         * Не вызываем здесь PrintFormContextService::build().
+         */
+        $forms = $this->invoiceContextBuilder->build(
+            $source,
+            $documentDate
+        );
+
+        if (
+            !is_array($forms['sch'] ?? null)
+            || !is_array($forms['zn'] ?? null)
+        ) {
+            throw new RuntimeException(
+                'InvoiceFormContextBuilder не вернул sch и zn. '
+                . 'Получены ключи: '
+                . implode(', ', array_keys($forms))
+            );
+        }
+
+        $additionalCodes = [
+            'avr',
+            'upd',
+        ];
+
+        /*
+         * Условие дефектовки совпадает с условием
+         * уже подготовленного счётного комплекта.
+         */
+        if (isset($forms['sch_def'])) {
+            $additionalCodes[] = 'upd_def';
+        }
+
+        /*
+         * Сначала проверяем доступность всех дополнительных форм.
+         * Молча пропускать недоступный документ нельзя.
+         */
+        foreach ($additionalCodes as $code) {
+            if (!in_array($code, $availableCodes, true)) {
+                throw new RuntimeException(
+                    "Нельзя создать полный пакет: форма {$code} "
+                    . 'не разрешена для СК, отключена '
+                    . 'или не имеет доступного шаблона.'
+                );
+            }
+        }
+
+        /*
+         * Финансовые документы получают тот же $source,
+         * что счёт и заказ-наряд.
+         */
+        foreach ($additionalCodes as $code) {
+            $context = $this->financialContextBuilder->build(
+                $source,
+                $code,
+                $documentDate
+            );
+
+            $context['template'] = $this->template($code);
+
+            $forms[$code] = $context;
+        }
+
+        /*
+         * Явный порядок и состав пакета.
+         * ПЗН сюда не включается.
+         */
+        $orderedForms = [];
+
+        foreach ([
+            'sch',
+            'zn',
+            'sch_def',
+            'avr',
+            'upd',
+            'upd_def',
+        ] as $code) {
+            if (isset($forms[$code])) {
+                $orderedForms[$code] = $forms[$code];
+            }
+        }
+
+        return [
+            'forms' => $orderedForms,
+            'legal_entity_id' => $legalEntityId,
+        ];
     }
 }

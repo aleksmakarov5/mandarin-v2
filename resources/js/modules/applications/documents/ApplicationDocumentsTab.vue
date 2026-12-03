@@ -11,6 +11,11 @@
                     Документы, печатные формы и комплекты фотографий
                 </small>
             </div>
+            <button v-if="permissions.manage" type="button" class="doc-button" :disabled="loading || !applicationId"
+                title="Скачать таблицу сравнения стоимости запчастей" @click="downloadSparePartsReport">
+                <i class="bi bi-file-earmark-excel me-1"></i>
+                Запчасти Excel
+            </button>
 
             <div class="header-actions">
                 <button type="button" class="doc-button" :disabled="loading" @click="loadAll">
@@ -209,6 +214,45 @@ async function loadPrintCapabilities() {
         if (printCapabilitiesController === controller) {
             printCapabilitiesController = null;
         }
+    }
+}
+
+
+async function downloadSparePartsReport() {
+    if (
+        loading.value
+        || !applicationId.value
+        || permissions.value.manage !== true
+    ) {
+        return;
+    }
+
+    try {
+        const response = await axios.get(
+            `/api/applications/${applicationId.value}`
+            + `/spare-parts-report`,
+            {
+                responseType: 'blob',
+            }
+        );
+
+        const url = URL.createObjectURL(response.data);
+        const link = document.createElement('a');
+
+        link.href = url;
+        link.download =
+            `Запчасти-доплата-${applicationId.value}.xlsx`;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        window.setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 1000);
+    } catch (error) {
+        categoryActionError.value =
+            'Не удалось скачать отчёт по запчастям.';
     }
 }
 

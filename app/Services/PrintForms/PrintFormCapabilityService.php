@@ -31,6 +31,7 @@ class PrintFormCapabilityService
         'avr' => 'financial',
         'upd' => 'financial',
         'upd_def' => 'financial',
+
     ];
 
     public function forApplication(
