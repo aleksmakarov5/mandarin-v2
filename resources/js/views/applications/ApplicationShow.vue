@@ -19,7 +19,7 @@
         <!-- Только меню остаётся сверху -->
         <div class="application-card-sticky-menu">
             <ApplicationCardMenu v-if="hasValidApplicationId" :application-id="applicationId"
-                :permissions="cardData.permissions?.menu ?? {}" />
+                :permissions="cardMenuPermissions" />
         </div>
 
         <div v-if="moduleError" class="alert alert-danger rounded-0 border-start-0 border-end-0 py-2 px-3 mb-0">
@@ -32,13 +32,44 @@
                 В адресе карточки указан некорректный ID дела.
             </div>
 
-            <RouterView v-else v-slot="{ Component }">
-                <KeepAlive>
-                    <component :is="Component" :key="`${applicationId}:${route.name}`" ref="activeModule"
-                        :application-id="applicationId" @loaded="syncCardData" @saved="syncCardData"
-                        @error="handleModuleError" />
-                </KeepAlive>
-            </RouterView>
+            <template v-else>
+                <!--
+            Меню может быть скрыто, но пользователь всё равно
+            может открыть адрес вкладки напрямую.
+        -->
+                <template v-if="isDefectationRoute">
+                    <div v-if="defectationPermissionsLoading" class="d-flex align-items-center gap-2 py-4 text-muted"
+                        role="status">
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+
+                        Проверка доступа к дефектовке…
+                    </div>
+
+                    <div v-else-if="defectationPermissionsError" class="alert alert-danger" role="alert">
+                        <div class="mb-2">
+                            {{ defectationPermissionsError }}
+                        </div>
+
+                        <button type="button" class="btn btn-outline-danger btn-sm"
+                            @click="refreshDefectationPermissions">
+                            Повторить проверку
+                        </button>
+                    </div>
+
+                    <div v-else-if="!defectationPermissions.read" class="alert alert-warning" role="alert">
+                        Нет доступа к дефектовке этого дела.
+                        Выберите другую доступную вкладку.
+                    </div>
+                </template>
+
+                <RouterView v-slot="{ Component }">
+                    <KeepAlive>
+                        <component :is="Component" v-if="Component && canRenderCardModule"
+                            :key="`${applicationId}:${route.name}`" ref="activeModule" :application-id="applicationId"
+                            @loaded="syncCardData" @saved="syncCardData" @error="handleModuleError" />
+                    </KeepAlive>
+                </RouterView>
+            </template>
         </main>
     </div>
     <DocumentViewerHost />
@@ -56,7 +87,8 @@ import {
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
-
+import { useDefectationPermissions }
+    from '@/modules/applications/defectation/composables/useDefectationPermissions';
 import ApplicationCardHeader from '../../components/applications/card/ApplicationCardHeader.vue';
 import ApplicationCardSummary from '../../components/applications/card/ApplicationCardSummary.vue';
 import ApplicationCardMenu from '../../components/applications/card/ApplicationCardMenu.vue';
@@ -93,7 +125,35 @@ provideDocumentUploadWindow();
 const hasValidApplicationId = computed(() => (
     Number.isInteger(applicationId.value) && applicationId.value > 0
 ));
+const {
+    permissions: defectationPermissions,
+    loading: defectationPermissionsLoading,
+    error: defectationPermissionsError,
+    refresh: refreshDefectationPermissions,
+} = useDefectationPermissions(applicationId);
 
+/*
+ * Сохраняем остальные разрешения меню из карточки.
+ * Дефектовка получает отдельное серверное разрешение.
+ */
+const cardMenuPermissions = computed(() => ({
+    ...(cardData.value.permissions?.menu ?? {}),
+
+    defects: defectationPermissions.value.read === true,
+}));
+
+const isDefectationRoute = computed(() => (
+    route.name === 'applications.defects'
+));
+
+/*
+ * Остальные маршруты карточки продолжают работать
+ * по своим существующим правилам.
+ */
+const canRenderCardModule = computed(() => (
+    !isDefectationRoute.value
+    || defectationPermissions.value.read === true
+));
 const canSaveActiveModule = computed(() => (
     route.meta?.cardModule === 'general'
 ));

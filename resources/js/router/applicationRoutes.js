@@ -48,7 +48,7 @@ export const applicationRoutes = [
                 path: 'defects',
                 name: 'applications.defects',
                 component: () => import(
-                    '../modules/applications/defects/ApplicationDefects.vue'
+                    '../modules/applications/defectation/ApplicationDefectationTab.vue'
                 ),
                 meta: { cardModule: 'defects' },
             },

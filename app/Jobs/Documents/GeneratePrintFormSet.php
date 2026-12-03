@@ -7,6 +7,8 @@ use App\Models\DocumentFile;
 use App\Models\DocumentType;
 use App\Models\PrintFormGeneration;
 use App\Services\PrintForms\DocxFormPreviewGenerator;
+use App\Services\PrintForms\PrintFormDocumentName;
+use App\Services\PrintForms\PznPartsReportXlsxGenerator;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -18,313 +20,201 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
-use App\Jobs\Documents\BuildOfficePreview;
-use App\Services\PrintForms\PrintFormDocumentName;
 
 class GeneratePrintFormSet implements ShouldQueue
 {
-    use Dispatchable;
-    use InteractsWithQueue;
-    use Queueable;
-    use SerializesModels;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 1;
     public int $timeout = 900;
 
-    public function __construct(
-        public int $generationId
-    ) {
-    }
+    public function __construct(public int $generationId) {}
 
     public function handle(
-        DocxFormPreviewGenerator $generator
+        DocxFormPreviewGenerator $generator,
+        PznPartsReportXlsxGenerator $xlsxGenerator
     ): void {
-        /*
-         * Повтор одного POST может поставить вторую задачу.
-         * Только одна задача должна захватить pending-операцию.
-         */
-        $claimed = PrintFormGeneration::query()
-            ->whereKey($this->generationId)
-            ->where('status', 'pending')
-            ->update([
-                'status' => 'processing',
-                'started_at' => now(),
-                'error' => null,
+        $claimed = PrintFormGeneration::query()->whereKey($this->generationId)
+            ->where('status', 'pending')->update([
+                'status' => 'processing', 'started_at' => now(), 'error' => null,
             ]);
-
         if ($claimed !== 1) {
             return;
         }
-
-        $generation = PrintFormGeneration::findOrFail(
-            $this->generationId
-        );
-
-        $payload = $generation->payload ?? [];
-
-        $withLogo = (bool) (
-            $payload['with_logo'] ?? false
-        );
-
-        $forms = $payload['forms'] ?? [];
-        $legalEntityId = (int) (
-            $payload['legal_entity_id'] ?? 0
-        );
-
-        if (
-            !is_array($forms)
-            || $forms === []
-            || $legalEntityId <= 0
-        ) {
-            throw new RuntimeException(
-                'В операции отсутствует контекст печатных форм.'
-            );
-        }
-
+        $generation = PrintFormGeneration::findOrFail($this->generationId);
         $generated = [];
+        $temporaryPaths = [];
         $storedPaths = [];
+        $diskName = null;
 
         try {
-            /*
-             * Сначала создаём все DOCX во временных файлах.
-             * Если одна форма не создастся, документы дела
-             * ещё не будут опубликованы частично.
-             */
-            foreach ($generation->form_codes as $formCode) {
-                $context = $forms[$formCode] ?? null;
+            $payload = $generation->payload ?? [];
+            $forms = $payload['forms'] ?? null;
+            $codes = $generation->form_codes;
+            $legalId = (int) ($payload['legal_entity_id'] ?? 0);
+            if (!is_array($forms) || $forms === [] || !is_array($codes)
+                || $codes === [] || $legalId <= 0 || count($codes) !== count(array_unique($codes))) {
+                throw new RuntimeException('Некорректный состав операции печатных форм.');
+            }
+            if (array_diff($codes, array_keys($forms)) !== []
+                || array_diff(array_keys($forms), $codes) !== []) {
+                throw new RuntimeException('Список форм не совпадает с зафиксированными контекстами.');
+            }
+            $diskName = config('documents.disk');
+            if (!is_string($diskName) || trim($diskName) === '') {
+                throw new RuntimeException('Не настроен закрытый диск документов documents.disk.');
+            }
+            $disk = Storage::disk($diskName);
+            $date = $generation->document_date->format('Y-m-d');
 
+            // Сначала создаём ВСЕ файлы. В documents ещё нет частичного комплекта.
+            foreach ($codes as $code) {
+                $context = $forms[$code] ?? null;
                 if (!is_array($context)) {
-                    throw new RuntimeException(
-                        "Контекст формы {$formCode} отсутствует."
+                    throw new RuntimeException("Отсутствует контекст {$code}.");
+                }
+                if ($code === 'pzn_parts_report') {
+                    if (!in_array('pzn', $codes, true)) {
+                        throw new RuntimeException('Excel-приложение нельзя создать без ПЗН.');
+                    }
+                    $extension = 'xlsx';
+                    $mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                    $role = 'generated_xlsx';
+                    $title = trim((string) ($context['title'] ?? ''));
+                    if ($title === '' || mb_strlen($title) > 240) {
+                        throw new RuntimeException('Некорректное название Excel-приложения.');
+                    }
+                    $path = $xlsxGenerator->generate($context);
+                } else {
+                    if (($context['format'] ?? 'docx') !== 'docx') {
+                        throw new RuntimeException("Недопустимый формат формы {$code}.");
+                    }
+                    $extension = 'docx';
+                    $mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+                    $role = 'generated_docx';
+                    $title = PrintFormDocumentName::title($code, $context, $date);
+                    $path = $generator->generate(
+                        context: $context,
+                        formCode: $code,
+                        legalEntityId: $legalId,
+                        withFacsimile: (bool) $generation->with_facsimile,
+                        withLogo: (bool) ($payload['with_logo'] ?? false)
                     );
                 }
-                $title = PrintFormDocumentName::title(
-                    $formCode,
-                    $context,
-                    $generation->document_date->format('Y-m-d')
-                );
-
-                $path = $generator->generate(
-                    context: $context,
-                    formCode: $formCode,
-                    legalEntityId: $legalEntityId,
-                    withFacsimile: (bool) $generation->with_facsimile,
-                    withLogo: $withLogo
-                );
-
-                if (
-                    !is_file($path)
-                    || filesize($path) === false
-                    || filesize($path) <= 0
-                ) {
-                    throw new RuntimeException(
-                        "Форма {$formCode} не создала DOCX."
-                    );
+                $temporaryPaths[] = $path;
+                clearstatcache(true, $path);
+                $size = is_file($path) ? filesize($path) : false;
+                $hash = $size !== false ? hash_file('sha256', $path) : false;
+                if ($size === false || $size <= 0 || !is_string($hash)) {
+                    throw new RuntimeException("Не создан файл формы {$code}.");
                 }
-
-                $generated[$formCode] = [
-                    'path' => $path,
-                    'title' => $title,
-                    'sha256' => hash_file('sha256', $path),
-                    'size' => filesize($path),
+                $generated[$code] = [
+                    'path' => $path, 'title' => $title, 'sha256' => $hash,
+                    'size' => $size, 'extension' => $extension,
+                    'mime_type' => $mime, 'file_role' => $role,
                 ];
             }
 
-            $result = DB::transaction(function () use ($generation, $generated, &$storedPaths): array {
+            DB::transaction(function () use ($generation, $generated, $codes, $disk, $diskName, &$storedPaths): void {
                 $types = DocumentType::query()
-                    ->whereIn(
-                        'code',
-                        array_map(
-                            fn(string $code): string =>
-                                'generated_' . $code,
-                            $generation->form_codes
-                        )
-                    )
-                    ->get()
-                    ->keyBy('code');
-
+                    ->whereIn('code', array_map(fn (string $code): string => 'generated_' . $code, $codes))
+                    ->get()->keyBy('code');
                 $documents = [];
-
-                foreach ($generation->form_codes as $formCode) {
-                    $typeCode = 'generated_' . $formCode;
-                    $type = $types->get($typeCode);
-
-                    if (!$type) {
-                        throw new RuntimeException(
-                            "Не найден тип документа {$typeCode}."
-                        );
+                foreach ($generated as $code => $item) {
+                    $type = $types->get('generated_' . $code);
+                    if (!$type || !(bool) $type->is_active) {
+                        throw new RuntimeException("Нет активного типа документа generated_{$code}.");
                     }
-
-                    $title = $generated[$formCode]['title'];
-
                     $document = Document::create([
                         'application_id' => $generation->application_id,
                         'document_type_id' => $type->id,
-                        'title' => $title,
-
-                        'source_type' => 'print_form',
-                        'lifecycle_status' => 'active',
-                        'visibility_scope' => 'internal',
-
+                        'title' => $item['title'], 'source_type' => 'print_form',
+                        'lifecycle_status' => 'active', 'visibility_scope' => 'internal',
                         'is_archived' => false,
-                        'created_by_user_id' =>
-                            $generation->created_by_user_id,
-                        'updated_by_user_id' =>
-                            $generation->created_by_user_id,
-                        'document_date' =>
-                            $generation->document_date,
+                        'created_by_user_id' => $generation->created_by_user_id,
+                        'updated_by_user_id' => $generation->created_by_user_id,
+                        'document_date' => $generation->document_date,
                     ]);
-
-                    $targetPath = sprintf(
-                        'applications/%d/documents/%d/%s-%s.docx',
-                        $generation->application_id,
-                        $document->id,
-                        $formCode,
-                        Str::uuid()
-                    );
-
-                    $stream = fopen(
-                        $generated[$formCode]['path'],
-                        'rb'
-                    );
-
+                    $target = sprintf('applications/%d/documents/%d/%s-%s.%s',
+                        $generation->application_id, $document->id, $code, Str::uuid(), $item['extension']);
+                    // Регистрируем до put: при частичной ошибке записи путь тоже очищается.
+                    $storedPaths[] = $target;
+                    $stream = fopen($item['path'], 'rb');
                     if ($stream === false) {
-                        throw new RuntimeException(
-                            "Не удалось открыть DOCX {$formCode}."
-                        );
+                        throw new RuntimeException("Не удалось открыть {$code}.");
                     }
-
                     try {
-                        $stored = Storage::disk(
-                            config('documents.disk')
-                        )->put(
-                                $targetPath,
-                                $stream,
-                                ['visibility' => 'private']
-                            );
+                        $stored = $disk->put($target, $stream, ['visibility' => 'private']);
                     } finally {
                         fclose($stream);
                     }
-
-                    if (!$stored) {
-                        throw new RuntimeException(
-                            "Не удалось сохранить DOCX {$formCode}."
-                        );
+                    if (!$stored || !$disk->exists($target) || $disk->size($target) !== $item['size']) {
+                        throw new RuntimeException("Не удалось сохранить {$code} в закрытом хранилище.");
                     }
-
-                    $storedPaths[] = $targetPath;
-
                     $file = DocumentFile::create([
-                        'document_id' => $document->id,
-                        'file_role' => 'generated_docx',
-                        'original_name' => PrintFormDocumentName::fileName(
-                            $title,
-                            'docx'
-                        ),
-                        'stored_name' => basename($targetPath),
-                        'storage_disk' =>
-                            config('documents.disk'),
-                        'storage_path' => $targetPath,
-                        'extension' => 'docx',
-                        'mime_type' =>
-                            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                        'file_size' =>
-                            (int) $generated[$formCode]['size'],
-                        'sha256' =>
-                            $generated[$formCode]['sha256'],
-                        'processing_status' => 'ready',
-                        'is_current' => true,
-                        'is_inline' => false,
-                        'uploaded_by_user_id' =>
-                            $generation->created_by_user_id,
+                        'document_id' => $document->id, 'file_role' => $item['file_role'],
+                        'original_name' => PrintFormDocumentName::fileName($item['title'], $item['extension']),
+                        'stored_name' => basename($target), 'storage_disk' => $diskName,
+                        'storage_path' => $target, 'extension' => $item['extension'],
+                        'mime_type' => $item['mime_type'], 'file_size' => $item['size'],
+                        'sha256' => $item['sha256'], 'processing_status' => 'ready',
+                        'is_current' => true, 'is_inline' => false,
+                        'uploaded_by_user_id' => $generation->created_by_user_id,
                     ]);
-
                     $documents[] = [
-                        'document_id' => (int) $document->id,
-                        'file_id' => (int) $file->id,
-                        'form_code' => $formCode,
+                        'document_id' => (int) $document->id, 'file_id' => (int) $file->id,
+                        'form_code' => $code, 'extension' => $item['extension'],
+                        'download_url' => $item['extension'] === 'xlsx'
+                            ? '/api/applications/' . $generation->application_id . '/documents/' . $document->id . '/generated-spreadsheet'
+                            : null,
                     ];
-
-                    /*
-                     * PDF-превью готовится отдельной задачей.
-                     */
-                    BuildOfficePreview::dispatch($file->id)
-                        ->onQueue('document-previews')
-                        ->afterCommit();
                 }
-
                 $generation->forceFill([
-                    'status' => 'completed',
-                    'result' => [
-                        'documents' => $documents,
-                    ],
-                    'finished_at' => now(),
+                    'status' => 'completed', 'result' => ['documents' => $documents],
+                    'finished_at' => now(), 'error' => null,
                 ])->save();
-
-                return $documents;
             });
         } catch (Throwable $error) {
-            if (
-                PrintFormGeneration::query()
-                    ->whereKey($this->generationId)
-                    ->where('status', 'completed')
-                    ->exists()
-            ) {
-                $generation->refresh();
-
-                report($error);
-
-                /*
-                 * Документы опубликованы.
-                 * PDF при необходимости подготовит существующий
-                 * обработчик просмотра при первом открытии.
-                 */
-                return;
+            if (!PrintFormGeneration::query()->whereKey($this->generationId)->where('status', 'completed')->exists()) {
+                $generation->forceFill([
+                    'status' => 'failed', 'error' => $this->safeError($error->getMessage()),
+                    'finished_at' => now(),
+                ])->save();
+                throw $error;
             }
-            $generation->forceFill([
-                'status' => 'failed',
-                'error' => $this->safeError(
-                    $error->getMessage()
-                ),
-                'finished_at' => now(),
-            ])->save();
-
-            throw $error;
+            report($error);
         } finally {
-            foreach ($generated as $item) {
-                if (
-                    isset($item['path'])
-                    && is_file($item['path'])
-                ) {
-                    @unlink($item['path']);
+            foreach ($temporaryPaths as $path) {
+                if (is_file($path)) {
+                    @unlink($path);
                 }
             }
-
-            /*
-             * Если публикация прервалась после записи файла,
-             * убираем его из закрытого хранилища.
-             */
-            if (
-                !PrintFormGeneration::query()
-                    ->whereKey($this->generationId)
-                    ->where('status', 'completed')
-                    ->exists()
-            ) {
+            if (!PrintFormGeneration::query()->whereKey($this->generationId)->where('status', 'completed')->exists()) {
                 foreach ($storedPaths as $path) {
                     try {
-                        Storage::disk(
-                            config('documents.disk')
-                        )->delete($path);
+                        if (is_string($diskName)) {
+                            Storage::disk($diskName)->delete($path);
+                        }
                     } catch (Throwable $cleanupError) {
-                        Log::warning(
-                            'Не удалось удалить файл печатной формы.',
-                            [
-                                'path' => $path,
-                                'error' =>
-                                    $cleanupError->getMessage(),
-                            ]
-                        );
+                        Log::warning('Не удалось очистить файл печатной формы.', [
+                            'path' => $path, 'error' => $cleanupError->getMessage(),
+                        ]);
                     }
+                }
+            }
+        }
+
+        // Только после публикации. Сбой очереди PDF не откатывает оригиналы.
+        $generation->refresh();
+        if ($generation->status === 'completed') {
+            foreach (($generation->result['documents'] ?? []) as $item) {
+                if (($item['extension'] ?? 'docx') !== 'docx') {
+                    continue; // XLSX пока только скачивается; не предполагаем поддержку в PDF-конвертере.
+                }
+                try {
+                    BuildOfficePreview::dispatch((int) $item['file_id'])->onQueue('document-previews');
+                } catch (Throwable $previewError) {
+                    report($previewError);
                 }
             }
         }
@@ -332,31 +222,18 @@ class GeneratePrintFormSet implements ShouldQueue
 
     public function failed(?Throwable $error): void
     {
-        PrintFormGeneration::query()
-            ->whereKey($this->generationId)
-            ->where('status', '!=', 'completed')
-            ->update([
+        PrintFormGeneration::query()->whereKey($this->generationId)
+            ->where('status', '!=', 'completed')->update([
                 'status' => 'failed',
-                'error' => $this->safeError(
-                    $error?->getMessage()
-                    ?: 'Ошибка генерации печатных форм.'
-                ),
+                'error' => $this->safeError($error?->getMessage() ?: 'Ошибка генерации печатных форм.'),
                 'finished_at' => now(),
             ]);
     }
 
     private function safeError(string $message): string
     {
-        $message = preg_replace(
-            '/[^\P{C}\n\t]+/u',
-            '',
-            $message
-        );
-
-        return mb_substr(
-            trim($message ?: 'Ошибка генерации печатных форм.'),
-            0,
-            1000
-        );
+        // Не отдаём пользователю трассировки; подробности записывает обработчик исключений.
+        $message = preg_replace('/[^\P{C}\n\t]+/u', '', $message);
+        return mb_substr(trim($message ?: 'Ошибка генерации печатных форм.'), 0, 1000);
     }
 }

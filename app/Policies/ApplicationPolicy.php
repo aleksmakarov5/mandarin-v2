@@ -393,4 +393,146 @@ class ApplicationPolicy
             );
     }
 
+    /**
+     * Формирование акта скрытых повреждений.
+     *
+     * Требуется доступ к делу, просмотр и управление документами.
+     * СТО и СПМ в филиале этого дела создавать АСП не могут.
+     *
+     * Системный администратор имеет доступ согласно
+     * действующему правилу ApplicationPolicy::before().
+     */
+    public function generateHiddenDamageAct(
+        User $user,
+        Application $application
+    ): bool {
+        /*
+         * Явная проверка сохраняет правило администратора
+         * также при прямом вызове метода policy.
+         */
+        if ($user->isSystemAdmin()) {
+            return true;
+        }
+
+        $attributes = $application->getAttributes();
+
+        $branchId = (int) (
+            $attributes['our_company']
+            ?? $attributes['our_company_id']
+            ?? $attributes['id_our_company']
+            ?? 0
+        );
+
+        if ($branchId <= 0) {
+            return false;
+        }
+
+        /*
+         * Только филиал текущего дела.
+         * Роль СПМ в другом филиале не запрещает
+         * создание акта здесь.
+         */
+        if (
+            $user->isSto($branchId)
+            || $user->isSpm($branchId)
+        ) {
+            return false;
+        }
+
+        return $this->view($user, $application)
+            && $this->viewDocuments($user, $application)
+            && $this->manageDocuments($user, $application);
+    }
+
+    /**
+     * Просмотр рабочего раздела «Дефектовка».
+     *
+     * Не предоставляет доступ к общему списку документов.
+     */
+    public function viewDefectation(
+        User $user,
+        Application $application
+    ): bool {
+        if ($user->isSystemAdmin()) {
+            return true;
+        }
+
+        if (!$this->view($user, $application)) {
+            return false;
+        }
+
+        if ($this->viewDocuments($user, $application)) {
+            return true;
+        }
+
+        $attributes = $application->getAttributes();
+
+        $branchId = (int) (
+            $attributes['our_company']
+            ?? $attributes['our_company_id']
+            ?? $attributes['id_our_company']
+            ?? 0
+        );
+
+        if (
+            $branchId > 0
+            && $user->isSpm($branchId)
+        ) {
+            return true;
+        }
+
+        /*
+         * Для сервиса проверяем назначение именно этому делу.
+         * Одной роли СТО в филиале недостаточно.
+         */
+        return $this->applicationAssignedToOwnService(
+            $user,
+            $application
+        );
+    }
+
+    /**
+     * Заполнение таблиц дефектовки.
+     *
+     * Не предоставляет управление остальными документами
+     * и не разрешает формирование АСП.
+     */
+    public function manageDefectation(
+        User $user,
+        Application $application
+    ): bool {
+        if ($user->isSystemAdmin()) {
+            return true;
+        }
+
+        if (!$this->viewDefectation($user, $application)) {
+            return false;
+        }
+
+        if ($this->manageDocuments($user, $application)) {
+            return true;
+        }
+
+        $attributes = $application->getAttributes();
+
+        $branchId = (int) (
+            $attributes['our_company']
+            ?? $attributes['our_company_id']
+            ?? $attributes['id_our_company']
+            ?? 0
+        );
+
+        if (
+            $branchId > 0
+            && $user->isSpm($branchId)
+        ) {
+            return true;
+        }
+
+        return $this->applicationAssignedToOwnService(
+            $user,
+            $application
+        );
+    }
+
 }

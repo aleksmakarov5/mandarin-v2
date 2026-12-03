@@ -42,6 +42,7 @@ class DocumentDownloadController extends Controller
                 'generated_pdf',
                 'original',
                 'archive',
+                'generated_xlsx',
             ]);
 
         $hasPhotos = (clone $originals)
@@ -119,26 +120,26 @@ class DocumentDownloadController extends Controller
             }
         } else {
             /*
-             * Печатные формы: скачиваем исходный DOCX.
-             * PDF используется отдельно для просмотра и почты.
+             * Скачиваем исходник сгенерированного документа:
+             * DOCX либо XLSX.
+             *
+             * Производные PDF сюда не включаем.
              */
-            $file = DocumentFile::query()
+            $files = DocumentFile::query()
                 ->where('document_id', $document->id)
                 ->where('is_current', true)
                 ->where('processing_status', 'ready')
-                ->where('file_role', 'generated_docx')
-                ->where('extension', 'docx')
-                ->orderByDesc('id')
-                ->first();
+                ->whereIn('file_role', [
+                    'generated_docx',
+                    'generated_xlsx',
+                ])
+                ->orderBy('id')
+                ->limit(2)
+                ->get();
 
-            if ($file === null) {
+            if ($files->isEmpty()) {
                 /*
-                 * Обычные загруженные файлы.
-                 *
-                 * generated_pdf и preview_pdf не включаем:
-                 * производное представление не заменяет исходник.
-                 * Загруженный пользователем PDF с ролью original
-                 * по-прежнему скачивается как PDF.
+                 * Обычные загруженные документы.
                  */
                 $files = DocumentFile::query()
                     ->where('document_id', $document->id)
@@ -152,22 +153,22 @@ class DocumentDownloadController extends Controller
                     ->orderBy('id')
                     ->limit(2)
                     ->get();
-
-                abort_if(
-                    $files->isEmpty(),
-                    404,
-                    'Исходный файл для скачивания отсутствует.'
-                );
-
-                abort_if(
-                    $files->count() > 1,
-                    409,
-                    'В документе несколько исходных файлов. '
-                    . 'Выберите нужный файл в окне просмотра.'
-                );
-
-                $file = $files->first();
             }
+
+            abort_if(
+                $files->isEmpty(),
+                404,
+                'Исходный файл для скачивания отсутствует.'
+            );
+
+            abort_if(
+                $files->count() > 1,
+                409,
+                'В документе несколько исходных файлов. '
+                . 'Выберите нужный файл в окне просмотра.'
+            );
+
+            $file = $files->first();
         }
 
         $url = URL::temporarySignedRoute(
@@ -224,6 +225,7 @@ class DocumentDownloadController extends Controller
                 'original',
                 'generated_docx',
                 'generated_pdf',
+                'generated_xlsx',
                 'archive',
             ])
             ->findOrFail($fileId);

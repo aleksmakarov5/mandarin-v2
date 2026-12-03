@@ -73,7 +73,7 @@ class GeneratedPrintFormTypesSeeder extends Seeder
             [
                 'code' => 'generated_hda',
                 'name' => 'Акт скрытых повреждений',
-                'category' => 'vehicle_movement',
+                'category' => 'closing',
                 'sort_order' => 923,
             ],
             [

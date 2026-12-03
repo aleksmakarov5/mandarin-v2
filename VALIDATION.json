@@ -1,0 +1,37 @@
+{
+  "php_static_parser": {
+    "files": 21,
+    "errors": [],
+    "method": "tree-sitter-php syntax parse, not php -l"
+  },
+  "vue_compiler": {
+    "files": 6,
+    "results": [
+      {
+        "file": "sources/legacy/Gallery.vue",
+        "errors": []
+      },
+      {
+        "file": "sources/legacy/Troubleshootings.vue",
+        "errors": []
+      },
+      {
+        "file": "resources/js/modules/applications/defectation/ActCreateModal.vue",
+        "errors": []
+      },
+      {
+        "file": "resources/js/modules/applications/defectation/SheetEditor.vue",
+        "errors": []
+      },
+      {
+        "file": "resources/js/modules/applications/defectation/ApplicationDefectationTab.vue",
+        "errors": []
+      },
+      {
+        "file": "resources/js/modules/applications/defectation/DefectationPhotoAction.vue",
+        "errors": []
+      }
+    ]
+  },
+  "runtime": "Laravel, database, policies, queue worker and new CRM source are unavailable in this environment; integration tests must run on the project."
+}

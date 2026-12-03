@@ -16,7 +16,8 @@ class PrintFormContextService
         private StandardPrintFormSourceBuilder $standardSourceBuilder,
         private StandardPrintFormContextBuilder $standardContextBuilder,
         private FinancialPrintFormContextBuilder $financialContextBuilder,
-        private PrintFormCapabilityService $capabilities
+        private PrintFormCapabilityService $capabilities,
+        private PznPartsReportContextBuilder $pznPartsReport
     ) {
     }
 
@@ -155,9 +156,10 @@ class PrintFormContextService
         );
 
         return [
-            'forms' => [
-                $formCode => $prepared['context'],
-            ],
+            'forms' => array_merge(
+                [$formCode => $prepared['context']],
+                $prepared['attachments'] ?? []
+            ),
             'legal_entity_id' => (int) $prepared['legal_entity_id'],
         ];
     }
@@ -404,6 +406,9 @@ class PrintFormContextService
                 'context' => $context,
                 'legal_entity_id' =>
                     (int) $source['legal_entity_id'],
+                'attachments' => $code === 'pzn'
+                    ? $this->pznPartsReport->attachments($source, $context, $documentDate)
+                    : [],
             ];
         }
 

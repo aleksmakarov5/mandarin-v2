@@ -80,6 +80,19 @@ class AppServiceProvider extends ServiceProvider
             }
         );
         Gate::policy(Application::class, ApplicationPolicy::class);
+
+        Gate::policy(
+            \App\Models\Document::class,
+            \App\Policies\DocumentPolicy::class
+        );
+
+        Gate::define(
+            'viewDefectationGallery',
+            [
+                \App\Modules\Defectation\GalleryAccessPolicy::class,
+                'view',
+            ]
+        );
         // Корпоративная политика паролей по умолчанию
         Password::defaults(function () {
             return Password::min(8)

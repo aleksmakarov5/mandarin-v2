@@ -64,6 +64,7 @@ const allTabs = [
         label: 'Дефектовка',
         icon: 'bi bi-wrench-adjustable',
         routeName: 'applications.defects',
+        permission: 'defects',
     },
     {
         id: 'history',

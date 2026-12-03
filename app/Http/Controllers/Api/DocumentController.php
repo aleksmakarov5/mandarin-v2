@@ -123,6 +123,7 @@ class DocumentController extends Controller
                             'archive',
                             'generated_docx',
                             'generated_pdf',
+                            'generated_xlsx',
                         ]);
                 },
 
@@ -170,6 +171,8 @@ class DocumentController extends Controller
                 'original',
                 'archive',
                 'generated_docx',
+                'generated_pdf',
+                'generated_xlsx',
             ])
             ->selectRaw('MIN(id) AS id')
             ->groupBy('document_id');
@@ -191,9 +194,10 @@ class DocumentController extends Controller
                     ->where('processing_status', 'ready')
                     ->whereIn('file_role', [
                         'original',
-                        'generated_docx',
                         'archive',
+                        'generated_docx',
                         'generated_pdf',
+                        'generated_xlsx',
                     ]);
             },
         ], 'file_size');

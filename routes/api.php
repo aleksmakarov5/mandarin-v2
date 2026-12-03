@@ -593,6 +593,7 @@ Route::middleware('auth:sanctum')->group(function () {
             'download',
         ]
     )->whereNumber('applicationId');
+
     // Эндпоинт опций справочника работ для сметы
 
 });
@@ -697,3 +698,5 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureIsSystemAdmin::cla
             ->where('kind', 'stamp|signature|logo');
 
     });
+
+require __DIR__ . '/defectation.php';
