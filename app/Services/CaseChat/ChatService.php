@@ -6,17 +6,24 @@ use Illuminate\Support\Facades\DB;
 class ChatService
 {
     public ProjectAccess $access;
-    public function __construct(ProjectAccess $access) { $this->access = $access; }
+    public function __construct(ProjectAccess $access)
+    {
+        $this->access = $access;
+    }
     public function query(User $user, ?int $applicationId = null)
     {
         $q = DB::table('case_chat_messages');
-        $this->access->scopeApplications($q, $user); $this->access->scopeMessages($q, $user);
-        if ($applicationId !== null) $q->where('case_chat_messages.application_id', $applicationId);
+        $this->access->scopeApplications($q, $user);
+        $this->access->scopeMessages($q, $user);
+        if ($applicationId !== null)
+            $q->where('case_chat_messages.application_id', $applicationId);
         return $q;
     }
     public function serialize($rows, User $user): array
     {
-        $ids = collect($rows)->pluck('id')->all(); if (!$ids) return [];
+        $ids = collect($rows)->pluck('id')->all();
+        if (!$ids)
+            return [];
         $recipients = DB::table('case_chat_recipients')->whereIn('message_id', $ids)
             ->leftJoin('users', 'users.id', '=', 'case_chat_recipients.user_id')
             ->select('case_chat_recipients.*', 'users.name')->get()->groupBy('message_id');
@@ -25,21 +32,35 @@ class ChatService
         $parents = $this->query($user)->whereIn('case_chat_messages.id', collect($rows)->pluck('reply_to_id')->filter())->get()->keyBy('id');
         $names = User::query()->whereIn('id', $authorIds->merge($parents->pluck('author_id')))->pluck('name', 'id');
         return collect($rows)->map(function ($m) use ($user, $recipients, $files, $parents, $names) {
-            $rs = $recipients->get($m->id, collect()); $mine = $rs->firstWhere('user_id', $user->id);
+            $rs = $recipients->get($m->id, collect());
+            $mine = $rs->firstWhere('user_id', $user->id);
             $p = $m->reply_to_id ? $parents->get($m->reply_to_id) : null;
-            return ['id' => $m->id, 'application_id' => $m->application_id, 'author_id' => $m->author_id,
-                'author_name' => $names->get($m->author_id, 'Удалённый сотрудник'), 'body' => $m->body,
+            return [
+                'id' => $m->id,
+                'application_id' => $m->application_id,
+                'author_id' => $m->author_id,
+                'author_name' => $names->get($m->author_id, 'Удалённый сотрудник'),
+                'body' => $m->body,
                 'client_token' => (int) $m->author_id === (int) $user->id ? $m->client_token : null,
-                'audience' => $m->audience, 'created_at' => \Illuminate\Support\Carbon::parse($m->created_at)->toIso8601String(),
-                'is_unread' => $mine && !$mine->read_at, 'can_mark_unread' => $mine !== null,
-                'reply' => $p ? ['id' => $p->id, 'author_name' => $names->get($p->author_id, 'Сотрудник'),
-                    'body' => mb_substr($p->body ?? '', 0, 240)] : null,
+                'audience' => $m->audience,
+                'created_at' => \Illuminate\Support\Carbon::parse($m->created_at)->toIso8601String(),
+                'is_unread' => $mine && !$mine->read_at,
+                'can_mark_unread' => $mine !== null,
+                'reply' => $p ? [
+                    'id' => $p->id,
+                    'author_name' => $names->get($p->author_id, 'Сотрудник'),
+                    'body' => mb_substr($p->body ?? '', 0, 240)
+                ] : null,
                 'reply_unavailable' => $m->reply_to_id !== null && !$p,
-                'recipients' => $rs->map(fn ($r) => ['id' => $r->user_id, 'name' => $r->name ?? 'Удалённый сотрудник'])->values(),
-                'attachments' => $files->get($m->id, collect())->map(fn ($f) => [
-                    'id' => $f->id, 'name' => $f->original_name, 'size' => $f->size, 'mime' => $f->mime,
-                    'url' => url('/case-chat/attachments/'.$f->id),
-                ])->values()];
+                'recipients' => $rs->map(fn($r) => ['id' => $r->user_id, 'name' => $r->name ?? 'Удалённый сотрудник'])->values(),
+                'attachments' => $files->get($m->id, collect())->map(fn($f) => [
+                    'id' => $f->id,
+                    'name' => $f->original_name,
+                    'size' => $f->size,
+                    'mime' => $f->mime,
+                    'url' => url('/api/case-chat/attachments/' . $f->id),
+                ])->values()
+            ];
         })->values()->all();
     }
     public function summary(User $user): array
@@ -47,7 +68,9 @@ class ChatService
         $rows = $this->query($user)->join('case_chat_recipients as cr', 'cr.message_id', '=', 'case_chat_messages.id')
             ->where('cr.user_id', $user->id)->whereNull('cr.read_at')
             ->select('case_chat_messages.application_id')->selectRaw('COUNT(*) as unread')->groupBy('case_chat_messages.application_id')->get();
-        $byCase = []; foreach ($rows as $r) $byCase[(string) $r->application_id] = (int) $r->unread;
+        $byCase = [];
+        foreach ($rows as $r)
+            $byCase[(string) $r->application_id] = (int) $r->unread;
         return ['by_case' => (object) $byCase, 'total' => array_sum($byCase)];
     }
 }

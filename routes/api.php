@@ -700,3 +700,6 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureIsSystemAdmin::cla
     });
 
 require __DIR__ . '/defectation.php';
+
+// Case chat API: own auth:sanctum middleware group.
+require __DIR__ . '/case_chat.php';

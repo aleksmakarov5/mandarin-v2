@@ -19,7 +19,7 @@
         <!-- Только меню остаётся сверху -->
         <div class="application-card-sticky-menu">
             <ApplicationCardMenu v-if="hasValidApplicationId" :application-id="applicationId"
-                :permissions="cardMenuPermissions" />
+                :permissions="cardMenuPermissions" :chat-unread-count="chatUnreadCount" @chat="openCaseChat" />
         </div>
 
         <div v-if="moduleError" class="alert alert-danger rounded-0 border-start-0 border-end-0 py-2 px-3 mb-0">
@@ -74,6 +74,7 @@
     </div>
     <DocumentViewerHost />
     <DocumentUploadHost :application-id="applicationId" />
+    <CaseChatHost ref="caseChatHost" :application-id="applicationId" @unread-change="updateChatUnreadCount" />
 </template>
 
 <script setup>
@@ -95,7 +96,8 @@ import ApplicationCardMenu from '../../components/applications/card/ApplicationC
 import ApplicationDoubleProgressBar from '../../components/applications/card/ApplicationDoubleProgressBar.vue';
 import DocumentViewerHost
     from '@/modules/applications/documents/components/DocumentViewerHost.vue';
-
+import CaseChatHost
+    from '@/modules/case-chat/CaseChatHost.vue';
 import { provideDocumentViewer }
     from '@/modules/applications/documents/composables/useDocumentViewer';
 import DocumentUploadHost
@@ -111,7 +113,16 @@ const activeModule = ref(null);
 const cardData = ref({});
 const saving = ref(false);
 const moduleError = ref('');
+const caseChatHost = ref(null);
+const chatUnreadCount = ref(0);
 
+function openCaseChat() {
+    caseChatHost.value?.openChat();
+}
+
+function updateChatUnreadCount(value) {
+    chatUnreadCount.value = Number(value || 0);
+}
 // Справочники
 const options = reactive({
     statuses: [],

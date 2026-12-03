@@ -10,6 +10,16 @@
                     <span>{{ tab.label }}</span>
                 </RouterLink>
             </div>
+            <button type="button" class="application-card-menu__item application-menu-chat" @click="emit('chat')">
+                <i class="bi bi-chat-dots-fill" aria-hidden="true"></i>
+
+                <span>Чат</span>
+
+                <span v-if="chatUnreadCount > 0" class="application-chat-badge"
+                    :aria-label="`Непрочитанных сообщений: ${chatUnreadCount}`">
+                    {{ chatUnreadCount > 99 ? '99+' : chatUnreadCount }}
+                </span>
+            </button>
         </div>
     </nav>
 </template>
@@ -28,7 +38,13 @@ const props = defineProps({
         type: Object,
         default: () => ({}),
     },
+    chatUnreadCount: {
+        type: Number,
+        default: 0,
+    },
 });
+
+const emit = defineEmits(['chat']);
 
 const route = useRoute();
 const scrollContainer = ref(null);
@@ -180,6 +196,55 @@ watch(
         padding: 8px 11px;
         font-size: 0.76rem;
         scroll-snap-align: start;
+    }
+}
+
+.application-menu-chat {
+    position: relative;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    background: transparent;
+}
+
+.application-menu-chat:hover {
+    color: #1e293b;
+    background: rgba(255, 255, 255, 0.75);
+}
+
+.application-menu-chat:focus-visible {
+    outline: 2px solid #fb923c;
+    outline-offset: 2px;
+}
+
+.application-chat-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border: 2px solid #ffffff;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 1px 3px rgb(15 23 42 / 18%);
+}
+
+@media (max-width: 767.98px) {
+    .application-menu-chat {
+        min-height: 40px;
+        padding: 8px 11px;
+        font-size: 0.76rem;
+    }
+
+    .application-chat-badge {
+        min-width: 20px;
+        height: 20px;
+        font-size: 10px;
     }
 }
 </style>

@@ -1,62 +1,389 @@
 <?php
+
 namespace App\Services\CaseChat;
+
+use App\Models\Application;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 
-/** Единственное место привязки к филиалам/ролям/доступу проекта. */
 class ProjectAccess
 {
-    public function role(User $user): ?string
-    {
-        $raw = $user->getAttribute(config('case_chat.user_role_column'));
-        if (!is_string($raw)) return null;
-        $role = mb_strtolower(trim($raw));
-        if (in_array($role, config('case_chat.staff_roles'), true)) return 'staff';
-        if (in_array($role, config('case_chat.restricted_roles'), true)) return 'restricted';
-        return null; // Неизвестная роль НЕ получает права сотрудника.
+    private ?array $applicationServiceColumns = null;
+
+    public function role(
+        User $user,
+        ?Model $application = null
+    ): ?string {
+        if ($user->isSystemAdmin()) {
+            return 'staff';
+        }
+
+        if ($application !== null) {
+            if (!$this->canAccessApplication($user, $application)) {
+                return null;
+            }
+
+            $branchId = $this->applicationBranchId($application);
+
+            if (
+                $this->branchRolesQuery($user, [8, 9])
+                    ->where('our_company_id', $branchId)
+                    ->exists()
+            ) {
+                return 'staff';
+            }
+
+            if (
+                $this->branchRolesQuery($user)
+                    ->where('our_company_id', $branchId)
+                    ->whereIn('user_group_id', [8, 9])
+                    ->exists()
+            ) {
+                return 'restricted';
+            }
+
+            if ($this->userServiceId($user) > 0) {
+                return 'restricted';
+            }
+
+            return null;
+        }
+
+        if ($this->branchRolesQuery($user, [8, 9])->exists()) {
+            return 'staff';
+        }
+
+        if (
+            $this->branchRolesQuery($user)
+                ->whereIn('user_group_id', [8, 9])
+                ->exists()
+            || $this->userServiceId($user) > 0
+        ) {
+            return 'restricted';
+        }
+
+        return null;
     }
+
     public function allowedBranchIds(User $user): array
     {
-        $id = $user->getAttribute(config('case_chat.user_branch_column'));
-        return $this->role($user) && $id !== null ? [(int) $id] : [];
+        if ($user->isSystemAdmin()) {
+            return Application::query()
+                ->whereNotNull('our_company')
+                ->distinct()
+                ->pluck('our_company')
+                ->map(static fn($id): int => (int) $id)
+                ->filter(static fn(int $id): bool => $id > 0)
+                ->values()
+                ->all();
+        }
+
+        return $this->branchRolesQuery($user)
+            ->distinct()
+            ->pluck('our_company_id')
+            ->map(static fn($id): int => (int) $id)
+            ->filter(static fn(int $id): bool => $id > 0)
+            ->values()
+            ->all();
     }
-    public function application(User $user, int $id): Model
-    {
-        $model = config('case_chat.application_model');
-        $app = $model::query()->findOrFail($id);
-        $branch = $app->getAttribute(config('case_chat.application_branch_column'));
-        abort_unless($branch !== null && in_array((int) $branch, $this->allowedBranchIds($user), true), 403);
-        // Если в проекте есть более строгий доступ к делу, добавьте его ЗДЕСЬ.
-        return $app;
+
+    public function application(
+        User $user,
+        int $id
+    ): Model {
+        $application = Application::query()->findOrFail($id);
+
+        Gate::forUser($user)->authorize(
+            'view',
+            $application
+        );
+
+        abort_unless(
+            $this->canAccessApplication($user, $application),
+            403,
+            'Чат этого дела недоступен.'
+        );
+
+        return $application;
     }
+
     public function recipients(Model $app)
     {
-        $q = User::query()->where(config('case_chat.user_branch_column'),
-            $app->getAttribute(config('case_chat.application_branch_column')));
-        if ($col = config('case_chat.user_active_column')) $q->where($col, true);
-        return $q->get()->filter(fn ($u) => $this->role($u) !== null)->values();
+        abort_unless(
+            $app instanceof Application,
+            403,
+            'Некорректное дело.'
+        );
+
+        $branchId = $this->applicationBranchId($app);
+
+        abort_unless(
+            $branchId > 0,
+            403,
+            'У дела не определён филиал.'
+        );
+
+        return User::query()
+            ->whereHas(
+                'branchRoles',
+                function (Builder $query) use ($branchId): void {
+                    $query
+                        ->where('our_company_id', $branchId)
+                        ->where('is_active', true)
+                        ->whereHas('role');
+                }
+            )
+            ->orderBy('last_name')
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get()
+            ->filter(
+                fn(User $user): bool =>
+                    $this->canAccessApplication($user, $app)
+            )
+            ->values();
     }
-    public function scopeMessages($q, User $user): void
-    {
-        if ($this->role($user) === 'restricted') {
-            $q->where(function ($q) use ($user) {
-                $q->where('case_chat_messages.author_id', $user->id)
-                    ->orWhereExists(function ($r) use ($user) {
-                        $r->selectRaw('1')->from('case_chat_recipients as vr')
-                            ->whereColumn('vr.message_id', 'case_chat_messages.id')->where('vr.user_id', $user->id);
-                    });
-            });
-        } elseif ($this->role($user) !== 'staff') {
-            $q->whereRaw('1 = 0');
+
+    public function scopeMessages(
+        $query,
+        User $user
+    ): void {
+        if ($user->isSystemAdmin()) {
+            return;
         }
+
+        $query->where(function ($visible) use ($user): void {
+            $visible
+                ->where(
+                    'case_chat_messages.author_id',
+                    $user->id
+                )
+                ->orWhereExists(function ($recipient) use ($user): void {
+                    $recipient
+                        ->selectRaw('1')
+                        ->from('case_chat_recipients as visible_recipient')
+                        ->whereColumn(
+                            'visible_recipient.message_id',
+                            'case_chat_messages.id'
+                        )
+                        ->where(
+                            'visible_recipient.user_id',
+                            $user->id
+                        );
+                })
+                ->orWhereIn(
+                    'case_chat_messages.application_id',
+                    $this->staffApplicationIds($user)
+                );
+        });
     }
-    public function scopeApplications($q, User $user): void
+
+    public function scopeApplications(
+        $query,
+        User $user
+    ): void {
+        if ($user->isSystemAdmin()) {
+            return;
+        }
+
+        $applicationQuery = Application::query();
+
+        $applicationQuery->where(function ($allowed) use ($user, $applicationQuery): void {
+            /*
+             * Любая активная роль филиала,
+             * кроме одной лишь роли СТО.
+             *
+             * Роль СПМ позволяет видеть дело,
+             * но scopeMessages всё равно ограничивает
+             * его сообщения.
+             */
+            $allowed->whereIn(
+                $applicationQuery
+                    ->getModel()
+                    ->qualifyColumn('our_company'),
+                $this->branchRolesQuery($user, [8])
+                    ->select('our_company_id')
+            );
+
+            $serviceId = $this->userServiceId($user);
+
+            if ($serviceId <= 0) {
+                return;
+            }
+
+            foreach (
+                $this->applicationServiceColumns()
+                as $column
+            ) {
+                $allowed->orWhere(
+                    $applicationQuery
+                        ->getModel()
+                        ->qualifyColumn($column),
+                    $serviceId
+                );
+            }
+        });
+
+        $query->whereIn(
+            'case_chat_messages.application_id',
+            $applicationQuery->select(
+                $applicationQuery
+                    ->getModel()
+                    ->qualifyColumn('id')
+            )
+        );
+    }
+
+    private function staffApplicationIds(User $user)
     {
-        $model = config('case_chat.application_model'); $table = (new $model)->getTable();
-        $column = config('case_chat.application_branch_column');
-        $q->whereIn('case_chat_messages.application_id', DB::table($table)
-            ->select('id')->whereIn($column, $this->allowedBranchIds($user)));
-        // При дополнительных ACL синхронно сузьте этот scope, а не только application().
+        if ($user->isSystemAdmin()) {
+            return Application::query()->select('id');
+        }
+
+        return Application::query()
+            ->whereIn(
+                'our_company',
+                $this->branchRolesQuery($user, [8, 9])
+                    ->select('our_company_id')
+            )
+            ->select('id');
+    }
+
+    private function branchRolesQuery(
+        User $user,
+        array $excludedRoleIds = []
+    ): Builder {
+        /*
+         * branchRoles() возвращает HasMany.
+         * getQuery() возвращает Eloquent\Builder,
+         * сохраняя ограничение связи user_id = текущий пользователь.
+         */
+        $query = $user->branchRoles()->getQuery()
+            ->where('is_active', true)
+            ->where('our_company_id', '>', 0)
+            ->whereHas('role');
+
+        if ($excludedRoleIds !== []) {
+            $query->whereNotIn(
+                'user_group_id',
+                $excludedRoleIds
+            );
+        }
+
+        return $query;
+    }
+
+    private function canAccessApplication(
+        User $user,
+        Model $application
+    ): bool {
+        if (!$application instanceof Application) {
+            return false;
+        }
+
+        if ($user->isSystemAdmin()) {
+            return true;
+        }
+
+        if (
+            !Gate::forUser($user)->allows(
+                'view',
+                $application
+            )
+        ) {
+            return false;
+        }
+
+        $branchId = $this->applicationBranchId(
+            $application
+        );
+
+        if ($branchId <= 0) {
+            return false;
+        }
+
+        /*
+         * Совпадает с ApplicationPolicy:
+         * активная роль филиала, кроме одной только СТО.
+         */
+        if (
+            $this->branchRolesQuery($user, [8])
+                ->where('our_company_id', $branchId)
+                ->exists()
+        ) {
+            return true;
+        }
+
+        $serviceId = $this->userServiceId($user);
+
+        if ($serviceId <= 0) {
+            return false;
+        }
+
+        $attributes = $application->getAttributes();
+
+        foreach (
+            $this->applicationServiceColumns()
+            as $column
+        ) {
+            if (
+                (int) ($attributes[$column] ?? 0)
+                === $serviceId
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function applicationBranchId(
+        Model $application
+    ): int {
+        return (int) (
+            $application->getAttribute('our_company')
+            ?? $application->getAttribute('our_company_id')
+            ?? $application->getAttribute('id_our_company')
+            ?? 0
+        );
+    }
+
+    private function userServiceId(User $user): int
+    {
+        if (!method_exists($user, 'getServiceId')) {
+            return 0;
+        }
+
+        return max(
+            0,
+            (int) ($user->getServiceId() ?? 0)
+        );
+    }
+
+    private function applicationServiceColumns(): array
+    {
+        if ($this->applicationServiceColumns !== null) {
+            return $this->applicationServiceColumns;
+        }
+
+        $model = new Application();
+
+        $columns = Schema::getColumnListing(
+            $model->getTable()
+        );
+
+        return $this->applicationServiceColumns = array_values(
+            array_intersect(
+                [
+                    'id_service',
+                    'service_id',
+                ],
+                $columns
+            )
+        );
     }
 }

@@ -1,0 +1,30 @@
+{
+  "source_snapshot": "4a1c9f5",
+  "files": {
+    "bootstrap/providers.php": {
+      "source_sha256": "f720e185207a343d4c19fc99dbb317a4187efbcd7d38a303a695bbdd77ffb943",
+      "patched_sha256": "6d988ae2a251bcc96a20b867b140635a94ddb814b7ec81b743aa2919babc1e12"
+    },
+    "routes/api.php": {
+      "source_sha256": "b774664f780068494919b45cafdb6a969b449760e8f222385dc910e58aabada6",
+      "patched_sha256": "14917d41e838e64f7ebea70c55fb692e9b3b8395754499cc4f63a401c7723cbb"
+    },
+    "routes/case_chat.php": {
+      "source_sha256": "ccf0678a7196e8bd6e0d207ad7b37ba855d00aec78c2b38f82a52bfde1fd6592",
+      "patched_sha256": "04940c97f62f884a04cef4d200e84930f3562308cbe17f726106bfcfc0d3f5db"
+    },
+    "config/case_chat.php": {
+      "source_sha256": "f88371e8352c2d692c1967f2936c0fdd9fb5270250fd34504383a045684decc9",
+      "patched_sha256": "b9df61758227b5e82b092f49d2e544e4f1a2ee9d58bed658d44d270afa1dcbd0"
+    },
+    "resources/js/case-chat/client.js": {
+      "source_sha256": "a87e4a9a592804c087fd4f3671383d6faec4c1f30142b1de0ac2d764d4cf5db3",
+      "patched_sha256": "8af6a566175f03fbfa6a798888ea0da833391a2f4ce8d923ad5b8957217c0181"
+    }
+  },
+  "validation": {
+    "laravel_runtime": "not_run",
+    "database": "not_run",
+    "vue_build": "not_run"
+  }
+}

@@ -1,8 +1,9 @@
 <?php
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\CaseChatController;
-// Подключить ОДИН раз из routes/web.php. Сессия, auth и CSRF наследуются от web.
-Route::middleware(['auth', 'throttle:180,1'])->prefix('case-chat')->group(function () {
+// Подключается один раз из routes/api.php. Итоговый префикс /api/case-chat.
+// Использует тот же Sanctum guard, что и остальной API.
+Route::middleware(['auth:sanctum', 'throttle:180,1'])->prefix('case-chat')->group(function () {
     Route::get('summary', [CaseChatController::class, 'summary']);
     Route::get('notifications', [CaseChatController::class, 'notifications']);
     Route::get('attachments/{attachment}', [CaseChatController::class, 'attachment'])->whereNumber('attachment');
