@@ -78,6 +78,17 @@ return [
             'visibility' => 'private',
             'throw' => true,
         ],
+        'case_chat_images' => [
+            'driver' => 'local',
+
+            'root' => storage_path(
+                'app/private/case-chat-images'
+            ),
+
+            'visibility' => 'private',
+
+            'throw' => true,
+        ],
 
     ],
 

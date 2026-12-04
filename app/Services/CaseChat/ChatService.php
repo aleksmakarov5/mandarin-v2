@@ -2,13 +2,19 @@
 namespace App\Services\CaseChat;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use App\Services\CaseChat\RegistryUnreadSummary;
 
 class ChatService
 {
     public ProjectAccess $access;
-    public function __construct(ProjectAccess $access)
-    {
+    private RegistryUnreadSummary $registryUnreadSummary;
+
+    public function __construct(
+        ProjectAccess $access,
+        RegistryUnreadSummary $registryUnreadSummary
+    ) {
         $this->access = $access;
+        $this->registryUnreadSummary = $registryUnreadSummary;
     }
     public function query(User $user, ?int $applicationId = null)
     {
@@ -53,24 +59,76 @@ class ChatService
                 ] : null,
                 'reply_unavailable' => $m->reply_to_id !== null && !$p,
                 'recipients' => $rs->map(fn($r) => ['id' => $r->user_id, 'name' => $r->name ?? 'Удалённый сотрудник'])->values(),
-                'attachments' => $files->get($m->id, collect())->map(fn($f) => [
-                    'id' => $f->id,
-                    'name' => $f->original_name,
-                    'size' => $f->size,
-                    'mime' => $f->mime,
-                    'url' => url('/api/case-chat/attachments/' . $f->id),
-                ])->values()
+                'attachments' => $files
+                    ->get($m->id, collect())
+                    ->map(function ($f) {
+                        $isChatImage = $f->disk ===
+                            \App\Services\CaseChat\ChatImages::DISK;
+
+                        /*
+                         * Относительные адреса:
+                         * используем тот же домен и порт,
+                         * на котором пользователь открыл CRM.
+                         */
+                        $url = $isChatImage
+                            ? '/api/case-chat/image-attachments/' . $f->id
+                            : '/api/case-chat/attachments/' . $f->id;
+
+                        return [
+                            'id' => (int) $f->id,
+                            'name' => $f->original_name,
+                            'size' => (int) $f->size,
+                            'mime' => $f->mime,
+                            'url' => $url,
+
+                            'thumbnail_url' => $isChatImage
+                                ? $url . '?thumbnail=1'
+                                : null,
+                        ];
+                    })
+                    ->values(),
             ];
         })->values()->all();
     }
     public function summary(User $user): array
     {
-        $rows = $this->query($user)->join('case_chat_recipients as cr', 'cr.message_id', '=', 'case_chat_messages.id')
-            ->where('cr.user_id', $user->id)->whereNull('cr.read_at')
-            ->select('case_chat_messages.application_id')->selectRaw('COUNT(*) as unread')->groupBy('case_chat_messages.application_id')->get();
+        $rows = $this->query($user)
+            ->join(
+                'case_chat_recipients as cr',
+                'cr.message_id',
+                '=',
+                'case_chat_messages.id'
+            )
+            ->where('cr.user_id', $user->id)
+            ->whereNull('cr.read_at')
+            ->select('case_chat_messages.application_id')
+            ->selectRaw('COUNT(*) as unread')
+            ->groupBy('case_chat_messages.application_id')
+            ->get();
+
         $byCase = [];
-        foreach ($rows as $r)
-            $byCase[(string) $r->application_id] = (int) $r->unread;
-        return ['by_case' => (object) $byCase, 'total' => array_sum($byCase)];
+
+        foreach ($rows as $row) {
+            $applicationId = (int) $row->application_id;
+            $unread = (int) $row->unread;
+
+            if ($applicationId > 0 && $unread > 0) {
+                $byCase[(string) $applicationId] = $unread;
+            }
+        }
+
+        $summary = [
+            /*
+             * Оставляем массивом, а не (object).
+             * RegistryUnreadSummary использует его для by_tab.
+             */
+            'by_case' => $byCase,
+            'total' => array_sum($byCase),
+        ];
+
+        return $this->registryUnreadSummary->enrich(
+            $summary,
+            $user
+        );
     }
 }

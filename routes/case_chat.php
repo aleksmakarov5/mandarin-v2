@@ -13,4 +13,11 @@ Route::middleware(['auth:sanctum', 'throttle:180,1'])->prefix('case-chat')->grou
     Route::post('applications/{application}/messages', [CaseChatController::class, 'store'])->whereNumber('application')->middleware('throttle:30,1');
     Route::post('applications/{application}/read', [CaseChatController::class, 'read'])->whereNumber('application');
     Route::post('applications/{application}/messages/{message}/unread', [CaseChatController::class, 'unread'])->whereNumber('application')->whereNumber('message');
+    Route::get(
+        'image-attachments/{attachment}',
+        [
+            \App\Http\Controllers\CaseChatImageController::class,
+            'show',
+        ]
+    )->whereNumber('attachment');
 });

@@ -33,6 +33,11 @@
                             <div class="d-flex align-items-center text-truncate">
                                 <i class="bi bi-inbox-fill me-2 fs-6"></i>
                                 <span v-show="!isCollapsed" class="nav-text">Запросы</span>
+                                <span v-if="registryChatUnread('requests') > 0" class="layout-chat-unreadt"
+                                    :title="`Непрочитанных сообщений: ${registryChatUnread('requests')}`"
+                                    :aria-label="`Непрочитанных сообщений: ${registryChatUnread('requests')}`">
+                                    {{ registryChatUnreadLabel('requests') }}
+                                </span>
                             </div>
                             <span v-if="counts.requests > 0"
                                 class="badge rounded-pill bg-warning text-dark badge-count">
@@ -50,6 +55,11 @@
                             <div class="d-flex align-items-center text-truncate">
                                 <i class="bi bi-signpost-2-fill me-2 fs-6"></i>
                                 <span v-show="!isCollapsed" class="nav-text">Направления</span>
+                                <span v-if="registryChatUnread('applications') > 0" class="layout-chat-unreadt"
+                                    :title="`Непрочитанных сообщений: ${registryChatUnread('applications')}`"
+                                    :aria-label="`Непрочитанных сообщений: ${registryChatUnread('applications')}`">
+                                    {{ registryChatUnreadLabel('applications') }}
+                                </span>
                             </div>
                             <span v-if="counts.applications > 0" class="badge rounded-pill bg-success badge-count">
                                 {{ counts.applications }}
@@ -65,6 +75,11 @@
                                 <i class="bi bi-clipboard-check-fill me-2 fs-6"></i>
                                 <span v-show="!isCollapsed || isMobileOpen" class="nav-text">
                                     Приемка
+                                </span>
+                                <span v-if="registryChatUnread('acceptance') > 0" class="layout-chat-unreadt"
+                                    :title="`Непрочитанных сообщений: ${registryChatUnread('acceptance')}`"
+                                    :aria-label="`Непрочитанных сообщений: ${registryChatUnread('acceptance')}`">
+                                    {{ registryChatUnreadLabel('acceptance') }}
                                 </span>
                             </div>
 
@@ -83,6 +98,11 @@
                                 <span v-show="!isCollapsed || isMobileOpen" class="nav-text">
                                     Архив
                                 </span>
+                                <span v-if="registryChatUnread('archive') > 0" class="layout-chat-unreadt"
+                                    :title="`Непрочитанных сообщений: ${registryChatUnread('archive')}`"
+                                    :aria-label="`Непрочитанных сообщений: ${registryChatUnread('archive')}`">
+                                    {{ registryChatUnreadLabel('archive') }}
+                                </span>
                             </div>
 
                             <span v-if="counts.archive > 0" class="badge rounded-pill bg-secondary badge-count">
@@ -100,6 +120,11 @@
                                 <span v-show="!isCollapsed || isMobileOpen" class="nav-text">
                                     Корзина
                                 </span>
+                                <span v-if="registryChatUnread('trash') > 0" class="layout-chat-unreadt"
+                                    :title="`Непрочитанных сообщений: ${registryChatUnread('trash')}`"
+                                    :aria-label="`Непрочитанных сообщений: ${registryChatUnread('trash')}`">
+                                    {{ registryChatUnreadLabel('trash') }}
+                                </span>
                             </div>
 
                             <span v-if="counts.trash > 0" class="badge rounded-pill bg-danger badge-count">
@@ -116,14 +141,20 @@
                     </li>
 
                     <li class="nav-item">
-                        <router-link to="/chat" class="nav-link justify-content-between" active-class="active"
-                            title="Чат" @click="closeMobileSidebar">
+                        <router-link to="/chat" class="nav-link" active-class="active" title="Чат"
+                            @click="closeMobileSidebar">
                             <div class="d-flex align-items-center">
                                 <i class="bi bi-chat-dots-fill"></i>
                                 <span class="nav-text">Чат</span>
                             </div>
-                            <span v-if="!isCollapsed || isMobileOpen" class="badge rounded-pill badge-count-yellow px-2"
-                                style="font-size: 0.7rem;">3</span>
+                            <span v-if="caseChatState.summary.total > 0" class="layout-chat-unread"
+                                :aria-label="`Непрочитанных сообщений: ${caseChatState.summary.total}`">
+                                {{
+                                    caseChatState.summary.total > 99
+                                        ? '99+'
+                                        : caseChatState.summary.total
+                                }}
+                            </span>
                         </router-link>
                     </li>
                 </ul>
@@ -223,12 +254,20 @@
 
                 <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
                     <div class="user-short-name fw-lighter small text-truncate">
-                        {{ authStore.userShortName }}
+                        <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
+                            <CaseChatNotifications />
+
+                            <div class="user-short-name fw-lighter small text-truncate">
+                                {{ authStore.userShortName }}
+                            </div>
+
+                            <div class="header-clock-container flex-shrink-0">
+                                <header-clock />
+                            </div>
+                        </div>
                     </div>
 
-                    <div class="header-clock-container flex-shrink-0">
-                        <header-clock />
-                    </div>
+
                 </div>
             </header>
 
@@ -242,6 +281,11 @@
                 <router-link to="/requests" class="bottom-nav-item" active-class="active">
                     <div class="nav-icon-wrap">
                         <i class="bi bi-inbox-fill"></i>
+                        <span v-if="registryChatUnread('requests') > 0" class="mobile-badge-pill layout-chat-unread"
+                            :title="`Непрочитанных сообщений: ${registryChatUnread('requests')}`"
+                            :aria-label="`Непрочитанных сообщений: ${registryChatUnread('requests')}`">
+                            {{ registryChatUnreadLabel('requests') }}
+                        </span>
                         <span class="mobile-badge-pill badge-count-yellow">12</span>
                     </div>
                     <span class="nav-label">Запросы</span>
@@ -250,7 +294,11 @@
                 <router-link to="/applications" class="bottom-nav-item" active-class="active">
                     <div class="nav-icon-wrap">
                         <i class="bi bi-signpost-2-fill"></i>
-                        <span class="mobile-badge-pill badge-count-green">17</span>
+                        <span v-if="registryChatUnread('applications') > 0" class="mobile-badge-pill badge-count-green"
+                            :title="`Непрочитанных сообщений: ${registryChatUnread('applications')}`"
+                            :aria-label="`Непрочитанных сообщений: ${registryChatUnread('applications')}`">
+                            {{ registryChatUnreadLabel('applications') }}
+                        </span>
                     </div>
                     <span class="nav-label">Направл.</span>
                 </router-link>
@@ -265,9 +313,15 @@
                 <router-link to="/chat" class="bottom-nav-item" active-class="active">
                     <div class="nav-icon-wrap">
                         <i class="bi bi-chat-dots-fill"></i>
-                        <span class="mobile-badge-pill badge-count-yellow">3</span>
+
+                        <span v-if="caseChatState.summary.total > 0" class="mobile-badge-pill layout-chat-unread">
+                            {{
+                                caseChatState.summary.total > 99
+                                    ? '99+'
+                                    : caseChatState.summary.total
+                            }}
+                        </span>
                     </div>
-                    <span class="nav-label">Чат</span>
                 </router-link>
 
                 <router-link v-if="authStore.isAdmin" to="/admin" class="bottom-nav-item" active-class="active">
@@ -287,6 +341,17 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
 import MandarinLogo from '../components/MandarinLogo.vue';
 import HeaderClock from '../components/HeaderClock.vue';
+import CaseChatNotifications
+    from '../modules/case-chat/CaseChatNotifications.vue';
+
+import { useCaseChatRealtime }
+    from '../modules/case-chat/useCaseChatRealtime';
+
+import {
+    caseChatState,
+    useCaseChatStateOwner,
+} from '../modules/case-chat/caseChatState';
+
 const counts = ref({
     requests: 0,
     applications: 0,
@@ -298,7 +363,18 @@ const counts = ref({
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const chatUserId = () => {
+    const user = authStore.user;
 
+    return user ? user.id : null;
+};
+
+/*
+ * Только MainLayout владеет общей подпиской
+ * и загрузкой глобальных счётчиков.
+ */
+useCaseChatStateOwner(chatUserId);
+useCaseChatRealtime(chatUserId);
 const userGroupId = computed(() => {
     const user = authStore.user || {};
 
@@ -395,6 +471,8 @@ const activeRegistryTab = computed(() => {
         const currentAppStatusId = Number(route.query?.status_id || 0);
         if (currentAppStatusId === 25) return 'archive';
         if (currentAppStatusId === 27) return 'trash';
+        if (currentAppStatusId <= 11) return 'requests';
+
         return 'applications';
     }
 
@@ -413,6 +491,18 @@ const handleToggleMenu = () => {
         localStorage.setItem('sidebar_collapsed', isCollapsed.value);
     }
 };
+
+function registryChatUnread(tab) {
+    return Number(
+        caseChatState.summary.by_tab[tab] || 0
+    );
+}
+
+function registryChatUnreadLabel(tab) {
+    const count = registryChatUnread(tab);
+
+    return count > 99 ? '99+' : String(count);
+}
 
 const closeMobileSidebar = () => {
     isMobileOpen.value = false;
@@ -732,5 +822,47 @@ const handleLogout = async () => {
         padding: 0 !important;
         border-radius: 6px;
     }
+}
+
+.layout-chat-unread {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.mobile-badge-pill.layout-chat-unread {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    font-size: 9px;
+}
+
+.layout-chat-unreadt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    margin-inline-start: 6px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    vertical-align: middle;
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 85%);
 }
 </style>

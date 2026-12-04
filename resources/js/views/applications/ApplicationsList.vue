@@ -177,7 +177,20 @@
 
                         <!-- 5. # ID -->
                         <td class="col-id text-center fw-bold text-dark">
-                            <div class="cell-truncate">{{ item.id }}</div>
+                            <div class="registry-id-with-chat">
+                                <span>{{ item.id }}</span>
+
+                                <button v-if="chatUnreadFor(item.id) > 0" type="button" class="registry-chat-unread"
+                                    :title="`Открыть чат: непрочитанных ${chatUnreadFor(item.id)}`"
+                                    :aria-label="`Чат дела ${item.id}, непрочитанных ${chatUnreadFor(item.id)}`"
+                                    @click.stop="openApplicationChat(item.id)">
+                                    {{
+                                        chatUnreadFor(item.id) > 99
+                                            ? '99+'
+                                            : chatUnreadFor(item.id)
+                                    }}
+                                </button>
+                            </div>
                         </td>
 
                         <!-- 6. МРК -->
@@ -406,9 +419,25 @@
 
         <!-- 3. МОБИЛЬНЫЙ СПИСОК ПЛИТОК/КАРТОЧЕК (< 992px, ОТДЕЛЬНЫЙ МОДУЛЬ) -->
         <div class="mobile-registry-list d-lg-none px-1 py-1">
-            <RegistryMobileCard v-for="item in items" :key="'mob-' + item.id" :item="item"
-                :has-financial-columns="showFinancialColumns" :can-view-sensitive-data="canViewSensitiveRegistryColumns"
-                @open="openApplication" />
+            <div v-for="item in items" :key="'mob-' + item.id" class="registry-mobile-entry">
+                <button v-if="chatUnreadFor(item.id) > 0" type="button" class="registry-mobile-chat"
+                    @click="openApplicationChat(item.id)">
+                    <i class="bi bi-chat-dots" aria-hidden="true"></i>
+                    Чат дела №{{ item.id }}
+
+                    <span class="registry-chat-unread">
+                        {{
+                            chatUnreadFor(item.id) > 99
+                                ? '99+'
+                                : chatUnreadFor(item.id)
+                        }}
+                    </span>
+                </button>
+
+                <RegistryMobileCard v-for="item in items" :key="'mob-' + item.id" :item="item"
+                    :has-financial-columns="showFinancialColumns"
+                    :can-view-sensitive-data="canViewSensitiveRegistryColumns" @open="openApplication" />
+            </div>
             <div v-if="items.length === 0 && !loading" class="text-center py-5 text-muted bg-white rounded shadow-sm">
                 <i class="bi bi-inbox fs-2 d-block text-secondary mb-1"></i>
                 Дела не найдены
@@ -434,7 +463,8 @@ import { ref, reactive, computed, watch, onMounted } from 'vue';
 import { useAuthStore } from '../../stores/auth';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
-
+import { caseChatState }
+    from '../../modules/case-chat/caseChatState';
 // Дочерние компоненты
 import MultiSelectDropdown from '../../components/MultiSelectDropdown.vue';
 import ApplicationLawyerBadge from '../../components/applications/ApplicationLawyerBadge.vue';
@@ -446,6 +476,22 @@ import RegistryTooltip from '../../components/applications/registry/RegistryTool
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+
+function chatUnreadFor(applicationId) {
+    return Number(
+        caseChatState.summary.by_case[String(applicationId)] || 0
+    );
+}
+
+function openApplicationChat(id) {
+    router.push({
+        path: `/applications/${Number(id)}`,
+        query: {
+            from_tab: currentTab.value,
+            case_chat: '1',
+        },
+    });
+}
 
 const currentUser = computed(() => authStore.user || {});
 
@@ -1622,5 +1668,54 @@ const formatRegistryMoney = (value) => {
     color: #64748b;
     font-size: 0.60rem;
     font-weight: 600;
+}
+
+.table-mandarin th.col-id,
+.table-mandarin td.col-id {
+    width: 78px;
+    min-width: 78px;
+    max-width: 78px;
+}
+
+.registry-id-with-chat {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+}
+
+.registry-chat-unread {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.registry-mobile-chat {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid #bbf7d0;
+    border-radius: 8px;
+    background: #f0fdf4;
+    color: #166534;
+    font-size: 11px;
+    cursor: pointer;
 }
 </style>
