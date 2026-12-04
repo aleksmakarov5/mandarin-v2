@@ -322,6 +322,7 @@
                             }}
                         </span>
                     </div>
+                    <span class="nav-label">Чат</span>
                 </router-link>
 
                 <router-link v-if="authStore.isAdmin" to="/admin" class="bottom-nav-item" active-class="active">

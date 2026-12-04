@@ -1,0 +1,11 @@
+{
+    "id": "/",
+    "name": "MANDARIN",
+    "short_name": "MANDARIN",
+    "lang": "ru",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "theme_color": "#ffffff"
+}
