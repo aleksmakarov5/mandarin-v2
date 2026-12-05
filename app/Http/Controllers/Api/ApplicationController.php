@@ -1506,6 +1506,9 @@ class ApplicationController extends Controller
                 $data['id_spm'] = (int) $data['id_spm'];
             $data['id_lawyer'] = $application->id_lawyer ? (int) $application->id_lawyer : null;
 
+            $data['permissions'] = app(\App\Services\ApplicationGeneralAccess::class)
+                ->cardPermissions($application);
+
             return response()->json([
                 'status' => 'ok',
                 'data' => $data,

@@ -116,20 +116,6 @@ class ApplicationGeneralController extends Controller
             $result
         );
 
-        // Добавляем права именно в массив, который отправляется клиенту.
-// Существующие permissions.general и permissions.menu сохраняются.
-        $result['permissions']['status'] = [
-            'change_status' => Gate::allows(
-                'changeStatus',
-                $app
-            ),
-
-            'change_finance_status' => Gate::allows(
-                'changeFinanceStatus',
-                $app
-            ),
-        ];
-
         return response()->json([
             'data' => $result,
         ]);

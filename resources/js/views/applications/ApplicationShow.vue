@@ -188,9 +188,14 @@ const currentInsuranceName = computed(() => {
 // Синхронизация данных от табов
 function syncCardData(data) {
     if (!data) return;
+    if (data.id != null && Number(data.id) !== applicationId.value) return;
     cardData.value = {
         ...cardData.value,
         ...data,
+        permissions: {
+            ...cardData.value.permissions,
+            ...data.permissions,
+        },
     };
     moduleError.value = '';
 }
@@ -204,11 +209,14 @@ function handleModuleError(error) {
 // Загрузка первичных данных дела прямо в родителе (чтобы Summary сразу заполнился)
 async function loadApplicationData() {
     if (!hasValidApplicationId.value) return;
+    const requestedId = applicationId.value;
     try {
-        const res = await axios.get(`/api/applications/${applicationId.value}`);
+        const res = await axios.get(`/api/applications/${requestedId}`);
+        if (requestedId !== applicationId.value) return;
         const data = res.data?.data || res.data || {};
         syncCardData(data);
     } catch (err) {
+        if (requestedId !== applicationId.value) return;
         console.error('Ошибка загрузки данных дела в ApplicationShow:', err);
 
         if (err.response?.status === 403) {

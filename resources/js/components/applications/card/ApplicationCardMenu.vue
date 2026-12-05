@@ -8,6 +8,10 @@
                 }" class="application-card-menu__item" active-class="active">
                     <i :class="tab.icon" aria-hidden="true"></i>
                     <span>{{ tab.label }}</span>
+                    <span v-if="tab.id === 'correspondence' && mailUnreadFor(applicationId)" class="badge rounded-pill bg-danger"
+                        :aria-label="`Непрочитанных писем: ${mailUnreadFor(applicationId)}`">
+                        {{ mailUnreadFor(applicationId) > 99 ? '99+' : mailUnreadFor(applicationId) }}
+                    </span>
                 </RouterLink>
             </div>
             <button type="button" class="application-card-menu__item application-menu-chat" @click="emit('chat')">
@@ -27,6 +31,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { mailUnreadFor } from '../../../modules/mail/mailSummary';
 
 const props = defineProps({
     applicationId: {

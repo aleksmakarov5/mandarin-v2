@@ -179,6 +179,11 @@
                         <td class="col-id text-center fw-bold text-dark">
                             <div class="registry-id-with-chat">
                                 <span>{{ item.id }}</span>
+                                <RouterLink v-if="mailUnreadFor(item.id)" class="badge rounded-pill bg-danger text-decoration-none"
+                                    :aria-label="`Непрочитанных писем: ${mailUnreadFor(item.id)}`"
+                                    :to="{name: 'applications.correspondence', params: {id: item.id}}" @click.stop>
+                                    {{ mailUnreadFor(item.id) > 99 ? '99+' : mailUnreadFor(item.id) }}
+                                </RouterLink>
 
                                 <button v-if="chatUnreadFor(item.id) > 0" type="button" class="registry-chat-unread"
                                     :title="`Открыть чат: непрочитанных ${chatUnreadFor(item.id)}`"
@@ -434,7 +439,10 @@
                     </span>
                 </button>
 
-                <RegistryMobileCard v-for="item in items" :key="'mob-' + item.id" :item="item"
+                <RouterLink v-if="mailUnreadFor(item.id)" class="d-inline-block mb-1 text-decoration-none" :to="{name: 'applications.correspondence', params: {id: item.id}}">
+                    Почта дела №{{ item.id }} <span class="badge rounded-pill bg-danger">{{ mailUnreadFor(item.id) > 99 ? '99+' : mailUnreadFor(item.id) }}</span>
+                </RouterLink>
+                <RegistryMobileCard :item="item"
                     :has-financial-columns="showFinancialColumns"
                     :can-view-sensitive-data="canViewSensitiveRegistryColumns" @open="openApplication" />
             </div>
@@ -465,6 +473,7 @@ import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { caseChatState }
     from '../../modules/case-chat/caseChatState';
+import { mailUnreadFor } from '../../modules/mail/mailSummary';
 // Дочерние компоненты
 import MultiSelectDropdown from '../../components/MultiSelectDropdown.vue';
 import ApplicationLawyerBadge from '../../components/applications/ApplicationLawyerBadge.vue';
@@ -482,6 +491,7 @@ function chatUnreadFor(applicationId) {
         caseChatState.summary.by_case[String(applicationId)] || 0
     );
 }
+
 
 function openApplicationChat(id) {
     router.push({

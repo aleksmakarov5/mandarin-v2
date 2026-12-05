@@ -17,7 +17,7 @@ const routes = [
         children: [
             { path: '', redirect: '/dashboard' },
             { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue') },
-            { path: 'mail', name: 'mail', component: () => import('../views/Dashboard.vue') },
+            { path: 'mail', name: 'mail', component: () => import('../modules/mail/MailClient.vue') },
             { path: 'chat', name: 'chat', component: () => import('../views/Dashboard.vue') },
             { path: 'warehouse', name: 'warehouse', component: () => import('../views/Dashboard.vue') },
             { path: 'finance', name: 'finance', component: () => import('../views/Dashboard.vue') },

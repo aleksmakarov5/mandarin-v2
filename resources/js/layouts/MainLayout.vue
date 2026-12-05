@@ -133,11 +133,12 @@
                         </router-link>
                     </li>
                     <li v-if="menuPermissions.mail" class="nav-item">
-                        <router-link to="/mail" class="nav-link" active-class="active" title="Почта"
-                            @click="closeMobileSidebar">
+                        <button type="button" class="nav-link mail-menu-button" title="Почта" aria-haspopup="dialog"
+                            @click="mailOpen = true; closeMobileSidebar()">
                             <i class="bi bi-envelope-fill"></i>
                             <span class="nav-text">Почта</span>
-                        </router-link>
+                            <span v-if="mailSummary.total" class="badge rounded-pill bg-danger" :aria-label="`Непрочитанных писем: ${mailSummary.total}`">{{ mailSummary.total > 99 ? '99+' : mailSummary.total }}</span>
+                        </button>
                     </li>
 
                     <li class="nav-item">
@@ -256,6 +257,20 @@
                     <div class="user-short-name fw-lighter small text-truncate">
                         <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
                             <CaseChatNotifications />
+                            <details v-if="mailSummary.notifications.length" class="position-relative">
+                                <summary class="btn btn-sm btn-outline-secondary" aria-label="Уведомления о письмах">
+                                    <i class="bi bi-envelope" aria-hidden="true"></i>
+                                    <span class="badge rounded-pill bg-danger">{{ assignedMailTotal > 99 ? '99+' : assignedMailTotal }}</span>
+                                </summary>
+                                <div class="card shadow position-absolute end-0 p-2" style="width: min(300px, 80vw); max-height: 50vh; overflow: auto; z-index: 1050">
+                                    <strong class="small">Новые письма по вашим делам</strong>
+                                    <RouterLink v-for="item in mailSummary.notifications" :key="item.id" class="small py-2 border-bottom text-break"
+                                        :to="{name: 'applications.correspondence', params: {id: item.application_id}, query: {mail: item.id}}"
+                                        @click="$event.currentTarget.closest('details').open = false">
+                                        №{{ item.application_id }} — {{ item.subject || 'Без темы' }}
+                                    </RouterLink>
+                                </div>
+                            </details>
 
                             <div class="user-short-name fw-lighter small text-truncate">
                                 {{ authStore.userShortName }}
@@ -303,12 +318,13 @@
                     <span class="nav-label">Направл.</span>
                 </router-link>
 
-                <router-link v-if="menuPermissions.mail" to="/mail" class="bottom-nav-item" active-class="active">
+                <button v-if="menuPermissions.mail" type="button" class="bottom-nav-item mail-mobile-button" aria-haspopup="dialog" @click="mailOpen = true">
                     <div class="nav-icon-wrap">
                         <i class="bi bi-envelope-fill"></i>
+                        <span v-if="mailSummary.total" class="mobile-badge-pill bg-danger text-white">{{ mailSummary.total > 99 ? '99+' : mailSummary.total }}</span>
                     </div>
                     <span class="nav-label">Почта</span>
-                </router-link>
+                </button>
 
                 <router-link to="/chat" class="bottom-nav-item" active-class="active">
                     <div class="nav-icon-wrap">
@@ -333,15 +349,18 @@
                 </router-link>
             </nav>
         </div>
+        <MailModalHost v-if="menuPermissions.mail" :open="mailOpen" @close="mailOpen = false" />
     </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { mailSummary, refreshMailSummary, setMailSummaryOwner } from '../modules/mail/mailSummary';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
 import MandarinLogo from '../components/MandarinLogo.vue';
 import HeaderClock from '../components/HeaderClock.vue';
+import MailModalHost from '../modules/mail/MailModalHost.vue';
 import CaseChatNotifications
     from '../modules/case-chat/CaseChatNotifications.vue';
 
@@ -364,6 +383,8 @@ const counts = ref({
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const mailOpen = ref(false);
+let mailSummaryTimer = null;
 const chatUserId = () => {
     const user = authStore.user;
 
@@ -376,6 +397,13 @@ const chatUserId = () => {
  */
 useCaseChatStateOwner(chatUserId);
 useCaseChatRealtime(chatUserId);
+onMounted(() => {
+    mailSummaryTimer = window.setInterval(refreshMailSummary, 30000);
+});
+onUnmounted(() => {
+    if (mailSummaryTimer) window.clearInterval(mailSummaryTimer);
+    setMailSummaryOwner(null);
+});
 const userGroupId = computed(() => {
     const user = authStore.user || {};
 
@@ -441,6 +469,11 @@ const isSparePartsUser = computed(() => {
 const menuPermissions = computed(() => {
     return authStore.user?.menu_permissions ?? {};
 });
+const assignedMailTotal = computed(() => Object.values(mailSummary.by_case).reduce((sum, count) => sum + Number(count), 0));
+watch(() => menuPermissions.value.mail ? authStore.user?.id : null, id => {
+    setMailSummaryOwner(id);
+    refreshMailSummary();
+}, { immediate: true });
 const isRestrictedMenuRole = computed(() => {
     return isServiceUser.value || isSparePartsUser.value;
 });
@@ -586,6 +619,9 @@ const handleLogout = async () => {
     font-size: 1.05rem;
     min-width: 24px;
 }
+
+.mail-menu-button { width: calc(100% - 16px); text-align: left; }
+.mail-mobile-button { border: 0; background: transparent; }
 
 .nav-text {
     margin-left: 0.5rem;

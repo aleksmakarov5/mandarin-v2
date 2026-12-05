@@ -6,6 +6,7 @@ use App\Models\Application;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 class StandardPrintFormSourceBuilder
@@ -59,9 +60,16 @@ class StandardPrintFormSourceBuilder
         $serviceDescription = null;
 
         if ($application->id_service) {
+            $serviceColumn = Schema::hasColumn(
+                'services',
+                'service_description'
+            )
+                ? 'service_description'
+                : 'name';
+
             $serviceDescription = DB::table('services')
                 ->where('id', $application->id_service)
-                ->value('service_description');
+                ->value($serviceColumn);
         }
 
         $ourEmail = trim(

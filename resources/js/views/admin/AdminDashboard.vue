@@ -14,7 +14,7 @@
 
             <!-- Главная кнопка создания.
      У модуля печатных форм собственная кнопка добавления. -->
-            <button v-if="currentTab !== 'print-forms'" type="button"
+            <button v-if="!['print-forms', 'mail-accounts'].includes(currentTab)" type="button"
                 class="btn btn-primary btn-sm px-3 d-flex align-items-center flex-shrink-0 shadow-sm"
                 @click="handleCreateNew">
                 <i class="bi bi-plus-lg me-1"></i>
@@ -81,6 +81,9 @@
                         <span class="chip-count">{{ companies.length }}</span>
                     </button>
 
+                    <button class="tab-chip" :class="{ active: currentTab === 'mail-accounts' }" @click="setTab('mail-accounts')">
+                        <i class="bi bi-envelope me-1"></i> Почтовые ящики
+                    </button>
                     <!-- Печатные формы -->
                     <button type="button" class="tab-chip" :class="{ active: currentTab === 'print-forms' }"
                         @click="setTab('print-forms')">
@@ -535,6 +538,7 @@
                                             @click="insuranceCompanyModalRef?.open(comp)">
                                             <i class="bi bi-pencil"></i>
                                         </button>
+                                        <button type="button" class="btn btn-light border" title="Шаблоны писем" @click="mailTemplatesCompany = comp"><i class="bi bi-envelope"></i></button>
                                         <button class="btn btn-outline-danger" title="Удалить"
                                             @click="deleteCompany(comp)">
                                             <i class="bi bi-trash"></i>
@@ -552,6 +556,7 @@
             </div>
             <InsuranceCompanyPrintForms v-if="printFormsCompany" :key="printFormsCompany.id"
                 :company="printFormsCompany" @close="printFormsCompany = null" />
+            <MailTemplates v-if="mailTemplatesCompany" :key="mailTemplatesCompany.id" :company="mailTemplatesCompany" @close="mailTemplatesCompany = null" />
         </div>
 
 
@@ -846,6 +851,7 @@
             </div>
         </div>
 
+        <MailAccounts v-if="currentTab === 'mail-accounts'" />
         <!-- ВКЛАДКА: ПЕЧАТНЫЕ ФОРМЫ -->
         <div v-if="currentTab === 'print-forms'" class="content-block">
             <AdminPrintForms />
@@ -963,6 +969,8 @@ import axios from 'axios';
 import { useAuthStore } from '../../stores/auth';
 
 import UserModal from './components/UserModal.vue';
+import MailAccounts from './components/MailAccounts.vue';
+import MailTemplates from './components/MailTemplates.vue';
 import LegalEntityModal from './components/LegalEntityModal.vue';
 import OurCompanyModal from './components/OurCompanyModal.vue';
 import CityModal from './components/CityModal.vue';
@@ -1192,6 +1200,7 @@ const ourCompanyModalRef = ref(null);
 const cityModalRef = ref(null);
 const insuranceCompanyModalRef = ref(null);
 const printFormsCompany = ref(null);
+const mailTemplatesCompany = ref(null);
 const groupModalRef = ref(null);
 
 const setTab = (tab) => {

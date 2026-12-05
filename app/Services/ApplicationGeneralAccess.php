@@ -18,17 +18,9 @@ class ApplicationGeneralAccess
         // Сам фильтр также проверяет право открытия дела.
         Gate::authorize('view', $application);
 
-        $fullAccess = Gate::allows(
-            'viewGeneralFull',
-            $application
-        );
+        $cardPermissions = $this->cardPermissions($application);
 
-        $canEdit = Gate::allows(
-            'updateGeneral',
-            $application
-        );
-
-        if (!$fullAccess) {
+        if (!$cardPermissions['general']['view_client']) {
             $data = $this->limitedData(
                 $application,
                 $data
@@ -39,6 +31,19 @@ class ApplicationGeneralAccess
             ? $data['permissions']
             : [];
 
+        $data['permissions'] = array_replace($permissions, $cardPermissions);
+
+        return $data;
+    }
+
+    public function cardPermissions(Application $application): array
+    {
+        Gate::authorize('view', $application);
+
+        $fullAccess = Gate::allows('viewGeneralFull', $application);
+        $canEdit = Gate::allows('updateGeneral', $application);
+
+        $permissions = [];
         $permissions['general'] = [
             'view_vehicle' => true,
             'view_branch_service_dates' => true,
@@ -52,17 +57,7 @@ class ApplicationGeneralAccess
             'edit' => $canEdit,
         ];
 
-        $permissions['menu'] = [
-            'correspondence' => Gate::allows(
-                'viewCorrespondence',
-                $application
-            ),
-
-            'history' => Gate::allows(
-                'viewHistory',
-                $application
-            ),
-        ];
+        $permissions['menu'] = $this->menuPermissions($application);
 
         $permissions['status'] = [
             'change_status' => Gate::allows(
@@ -76,9 +71,17 @@ class ApplicationGeneralAccess
             ),
         ];
 
-        $data['permissions'] = $permissions;
+        return $permissions;
+    }
 
-        return $data;
+    public function menuPermissions(Application $application): array
+    {
+        Gate::authorize('view', $application);
+
+        return [
+            'correspondence' => Gate::allows('viewCorrespondence', $application),
+            'history' => Gate::allows('viewHistory', $application),
+        ];
     }
 
     /**
